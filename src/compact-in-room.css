@@ -97,3 +97,5 @@ html[data-held-in-room]:has([data-compact-room]) [data-compact-room] {
 [data-compact-room] .gantt-chart-head button {
   border-radius: 3px;
 }
+
+/* Sepia's warm paper for the held surface lives in ui/look.ts (GanttLook). */

@@ -18,6 +18,13 @@
   --gantt-outlet: #ececef;
 }
 
+/* Sepia: chrome follows the warm --n-* neutrals (look.ts); the weekend wash takes a warm tint to match. Bars, phases,
+   today and links keep their own colours. */
+:root[data-platform-surface-palette='sepia']:not([data-platform-theme='dark']) .gantt-shell,
+:root[data-theme='sepia']:not([data-platform-theme='dark']) .gantt-shell {
+  --gantt-weekend: rgb(90 60 20 / 0.045);
+}
+
 html,
 body,
 #root {
@@ -55,7 +62,8 @@ body {
   --gantt-on-accent: var(--pure-chrome-on-accent);
   --gantt-weekend: rgba(38, 42, 46, 0.035);
   --gantt-dependency: #252b33;
-  --gantt-outlet: #000000;
+  /* The link handle reads the ink (never pure black), so it follows Sepia too; dark relights it below. */
+  --gantt-outlet: var(--n-ink, #14171a);
   --gantt-bar-mix: #ffffff;
   --gantt-bar-text: #252525;
   --gantt-phase-planning-fill: oklch(0.91 0.04 306);
@@ -1171,11 +1179,17 @@ body {
 
 @media (max-width: 920px) {
   .gantt-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Stacked: the controls take what they need (at most 46vh), the timeline the rest. */
+  .gantt-shell:not([data-compact]) {
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .gantt-sidebar {
     max-height: 46vh;
+    overflow-y: auto;
     border-right: 0;
     border-bottom: 1px solid var(--gantt-border);
   }
@@ -1262,4 +1276,110 @@ body {
 .gantt-sidebar .gantt-status {
   flex-wrap: wrap;
   white-space: normal;
+}
+
+/* ── Narrow and touch ───────────────────────────────────────────────────────
+   The page never scrolls sideways: the shell's parts may shrink, and the
+   timeline scrolls inside its own box (.gantt-timeline-scroll). Row heights
+   on the chart are the plan's density setting and are not changed here. */
+.gantt-shell > * {
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .gantt-canvas {
+    padding: 8px;
+  }
+
+  /* The title and the legend wrap rather than pushing the panel wider. */
+  .gantt-chart-head {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    min-height: 0;
+    padding: 10px 12px;
+  }
+
+  .gantt-chart-head > div:first-child {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .gantt-legend {
+    justify-content: flex-start;
+  }
+
+  .gantt-agent-bar {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 6px 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .gantt-canvas {
+    padding: 0;
+  }
+
+  .gantt-chart-panel {
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+  }
+
+  .gantt-two-column {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Touch: on a coarse pointer or a narrow window every control in the
+   sidebar and the agent bar is at least 44px to press, and text fields are
+   16px so iOS does not zoom on focus. The timeline's own handles keep their
+   geometry (it is computed in GanttWorkspace.tsx). */
+@media (pointer: coarse), (max-width: 768px) {
+  .gantt-sidebar button,
+  .gantt-agent-bar button,
+  .gantt-control-group select,
+  .gantt-control-group input:not([type='checkbox']):not([type='range']),
+  .gantt-selected input:not([type='checkbox']):not([type='range']) {
+    min-height: 44px;
+  }
+
+  .gantt-control-group input:not([type='checkbox']):not([type='range']),
+  .gantt-selected input:not([type='checkbox']):not([type='range']),
+  .gantt-control-group select {
+    font-size: 16px;
+  }
+
+  .gantt-title-input {
+    font-size: max(16px, var(--pure-type-heading-size, 16px));
+  }
+
+  .gantt-check {
+    min-height: 44px;
+  }
+
+  .gantt-selected-details summary {
+    min-height: 44px;
+  }
+}
+
+/* Held in a page (compact-in-room.css), the view is often under 768px on a
+   desktop with a mouse: there the controls keep their desk density. A coarse
+   pointer keeps the 44px targets. */
+@media (pointer: fine) and (max-width: 768px) {
+  [data-compact-room] .gantt-sidebar button,
+  [data-compact-room] .gantt-agent-bar button,
+  [data-compact-room] .gantt-control-group select,
+  [data-compact-room] .gantt-control-group input:not([type='checkbox']):not([type='range']),
+  [data-compact-room] .gantt-selected input:not([type='checkbox']):not([type='range']),
+  [data-compact-room] .gantt-check,
+  [data-compact-room] .gantt-selected-details summary {
+    min-height: 0;
+  }
+
+  [data-compact-room] .gantt-control-group input:not([type='checkbox']):not([type='range']),
+  [data-compact-room] .gantt-selected input:not([type='checkbox']):not([type='range']),
+  [data-compact-room] .gantt-control-group select {
+    font-size: 12px;
+  }
 }
