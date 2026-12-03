@@ -19,11 +19,14 @@ import {
   comparePlanToBaseline,
   createBaseline,
   deleteBaseline,
+  getBaselineTaskSnapshot,
   renameBaseline,
 } from '../lib/baselines'
 import {
   analyzeCriticalPath,
+  dependencyEdgeKey,
   inclusiveDurationDays,
+  parseDependencyEdgeKey,
 } from '../lib/criticalPath'
 import {
   addDays,
@@ -43,6 +46,7 @@ import { GANTT_SAMPLES } from '../lib/ganttSamples'
 import { GANTT_VIEW_MODES } from '../constants'
 import { documentRefs, phaseRefs, taskRefs } from '../lib/agentRefs'
 import type {
+  GanttBaseline,
   GanttDocument,
   GanttTask,
   GanttView,
@@ -148,9 +152,17 @@ function endOfYear(date: Date): Date {
   return new Date(date.getFullYear(), 11, 31)
 }
 
-function nextTaskId(tasks: GanttTask[]): string {
+function nextTaskId(
+  tasks: readonly GanttTask[],
+  baselines: readonly GanttBaseline[] = [],
+): string {
   let index = tasks.length + 1
   const ids = new Set(tasks.map(task => task.id))
+  for (const baseline of baselines) {
+    for (const snapId of Object.keys(baseline.tasks)) {
+      ids.add(snapId)
+    }
+  }
   while (ids.has(`task-${index}`)) index += 1
   return `task-${index}`
 }
@@ -504,7 +516,7 @@ export function GanttWorkspace({
     const ends = source.map(task => parseDate(task.end))
     if (activeBaseline) {
       for (const task of source) {
-        const snap = activeBaseline.tasks[task.id]
+        const snap = getBaselineTaskSnapshot(activeBaseline, task.id)
         if (!snap) continue
         starts.push(parseDate(snap.start))
         ends.push(parseDate(snap.end))
@@ -597,7 +609,7 @@ export function GanttWorkspace({
       dependencyIds(target).flatMap(sourceId => {
         const source = visibleTaskMap.get(sourceId)
         if (!source) return []
-        const key = `${sourceId}->${target.id}`
+        const key = dependencyEdgeKey(sourceId, target.id)
         const isCritical =
           criticalPathActive && criticalPath.criticalEdgeIdSet.has(key)
         if (!showDependencies && !isCritical) return []
@@ -954,8 +966,10 @@ export function GanttWorkspace({
   }
 
   const addTask = (name = 'New task'): void => {
-    const id = nextTaskId(document.tasks)
-    const start = selectedTask?.end ?? todayDate()
+    const id = nextTaskId(document.tasks, document.baselines)
+    const start = selectedTask
+      ? formatDate(addDays(parseDate(selectedTask.end), 1))
+      : todayDate()
     const task: GanttTask = {
       id,
       name,
@@ -993,7 +1007,10 @@ export function GanttWorkspace({
     const end = formatDate(
       addDays(parseDate(start), defaultTaskDuration(document.viewMode) - 1),
     )
-    const id = nextTaskId(documentRef.current.tasks)
+    const id = nextTaskId(
+      documentRef.current.tasks,
+      documentRef.current.baselines,
+    )
     const inheritedPhase =
       phaseFilter !== 'all'
         ? phaseFilter
@@ -1088,7 +1105,7 @@ export function GanttWorkspace({
     )
     setBaselineDraftMode('none')
     updateDocument({
-      baselines: remaining.length ? remaining : undefined,
+      baselines: remaining,
       activeBaselineId: undefined,
     })
   }
@@ -1291,7 +1308,7 @@ export function GanttWorkspace({
     if (dependencyIds(target).includes(sourceId)) {
       setSelectedTaskId(null)
       setProgressTaskId(null)
-      setSelectedDependencyKey(`${sourceId}->${targetId}`)
+      setSelectedDependencyKey(dependencyEdgeKey(sourceId, targetId))
       return
     }
     const nextTasks = linkTasks(tasks, sourceId, targetId)
@@ -1310,7 +1327,7 @@ export function GanttWorkspace({
     updateDocument({ tasks: nextTasks })
     setSelectedTaskId(null)
     setProgressTaskId(null)
-    setSelectedDependencyKey(`${sourceId}->${targetId}`)
+    setSelectedDependencyKey(dependencyEdgeKey(sourceId, targetId))
   }
 
   const editDependencies = (taskId: string, value: string): void => {
@@ -1327,8 +1344,9 @@ export function GanttWorkspace({
 
   const deleteSelectedDependency = (): void => {
     if (!selectedDependencyKey) return
-    const [sourceId, targetId] = selectedDependencyKey.split('->')
-    if (!sourceId || !targetId) return
+    const parsed = parseDependencyEdgeKey(selectedDependencyKey)
+    if (!parsed) return
+    const [sourceId, targetId] = parsed
     setSelectedDependencyKey(null)
     removeDependency(sourceId, targetId)
   }
@@ -1342,7 +1360,9 @@ export function GanttWorkspace({
     )
     setSelectedDependencyKey(currentKey => {
       if (!currentKey) return currentKey
-      const [sourceId, targetId] = currentKey.split('->')
+      const parsed = parseDependencyEdgeKey(currentKey)
+      if (!parsed) return currentKey
+      const [sourceId, targetId] = parsed
       return sourceId === taskId || targetId === taskId ? null : currentKey
     })
     updateDocument({ tasks: removeTask(documentRef.current.tasks, taskId) })

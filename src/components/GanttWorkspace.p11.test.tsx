@@ -255,4 +255,44 @@ describe('GanttWorkspace Phase 11 First Cut UI', () => {
     )
     expect(selectedBar?.dataset.taskId).toBe('launch')
   })
+
+  it('does not reuse a deleted baselined task ID when adding a replacement task', async () => {
+    const task1: GanttTask = {
+      id: 'task-1',
+      name: 'Original Task',
+      start: '2026-05-01',
+      end: '2026-05-05',
+      progress: 0,
+      phase: 'Planning',
+    }
+    const baseline = createBaseline('v1', [task1])
+    const doc: GanttDocument = {
+      ...createDefaultGanttDocument('ID Safety'),
+      tasks: [task1],
+      baselines: [baseline],
+      activeBaselineId: baseline.id,
+    }
+
+    await act(async () => root.render(<StatefulWorkspace initial={doc} />))
+
+    // Select and delete task-1
+    const label = container.querySelector<HTMLElement>('.gantt-task-label')!
+    await act(async () => label.click())
+    const deleteTaskBtn = container.querySelector<HTMLButtonElement>(
+      '.gantt-button-danger',
+    )!
+    await act(async () => deleteTaskBtn.click())
+    expect(container.querySelectorAll('.gantt-task-bar')).toHaveLength(0)
+
+    // Add a replacement task — must NOT inherit task-1's baseline ghost bar
+    const addBtn = container.querySelector<HTMLButtonElement>(
+      '.gantt-button-primary',
+    )!
+    await act(async () => addBtn.click())
+
+    const newBar = container.querySelector<HTMLElement>('.gantt-task-bar')!
+    expect(newBar.dataset.taskId).not.toBe('task-1')
+    expect(newBar.dataset.varianceStatus).toBe('added')
+    expect(container.querySelectorAll('.gantt-baseline-ghost')).toHaveLength(0)
+  })
 })

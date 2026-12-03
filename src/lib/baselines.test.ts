@@ -23,17 +23,18 @@ const INITIAL_TASKS: GanttTask[] = [
 ]
 
 describe('named baselines', () => {
-  it('creates named baseline snapshots with durations, milestones, and unique ids', () => {
+  it('creates named baseline snapshots with durations, milestones, and unique collision-free ids', () => {
     const b1 = createBaseline('Board Approved v1', INITIAL_TASKS, [], '2026-05-01T09:00:00.000Z')
-    expect(b1.id).toBe('baseline-board-approved-v1')
+    expect(b1.id.startsWith('baseline-board-approved-v1-')).toBe(true)
     expect(b1.name).toBe('Board Approved v1')
     expect(b1.createdAt).toBe('2026-05-01T09:00:00.000Z')
     expect(b1.projectFinishDate).toBe('2026-05-16')
     expect(b1.tasks.t1).toMatchObject({ start: '2026-05-01', end: '2026-05-05', durationDays: 5 })
     expect(b1.tasks.t4).toMatchObject({ durationDays: 1, milestone: true })
 
-    const b2 = createBaseline('Board Approved v1', INITIAL_TASKS, [b1])
-    expect(b2.id).toBe('baseline-board-approved-v1-2')
+    // Even independent concurrent captures with the same name get distinct IDs
+    const b2 = createBaseline('Board Approved v1', INITIAL_TASKS, [])
+    expect(b2.id).not.toBe(b1.id)
 
     const b3 = createBaseline('   ', INITIAL_TASKS, [b1, b2])
     expect(b3.name).toBe('Baseline 3')
@@ -183,5 +184,29 @@ describe('named baselines', () => {
     const merged = mergeGantts(base, local, remote)
     expect(merged.baselines?.map(b => b.id)).toEqual([b1.id, b2.id])
     expect(merged.activeBaselineId).toBe(b1.id)
+
+    // Deleting the last baseline in one copy while another copy adds a new baseline
+    // preserves the newly added baseline and removes the deleted one.
+    const localDeleted = { ...base, baselines: undefined, activeBaselineId: undefined }
+    const remoteAdded = { ...base, baselines: [b1, b2], activeBaselineId: b2.id }
+    const mergedAfterDeleteVsAdd = mergeGantts(base, localDeleted, remoteAdded)
+    expect(mergedAfterDeleteVsAdd.baselines?.map(b => b.id)).toEqual([b2.id])
+  })
+
+  it('handles prototype-named task IDs like "constructor" without crashing', () => {
+    const baseline = createBaseline('Safe Baseline', INITIAL_TASKS)
+    const protoTask: GanttTask = {
+      id: 'constructor',
+      name: 'Constructor Task',
+      start: '2026-05-10',
+      end: '2026-05-12',
+      progress: 0,
+    }
+    const variance = compareTaskToBaseline(protoTask, baseline)
+    expect(variance.status).toBe('added')
+    expect(variance.snapshot).toBeNull()
+
+    const summary = comparePlanToBaseline([...INITIAL_TASKS, protoTask], baseline)
+    expect(summary.addedCount).toBe(1)
   })
 })

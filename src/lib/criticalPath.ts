@@ -89,6 +89,31 @@ export function inclusiveDurationDays(start: string, end: string): number {
   return Math.max(1, diffDays(parseDate(start), parseDate(end)) + 1)
 }
 
+/** Collision-free key for a directed dependency edge (`sourceId` -> `targetId`). */
+export function dependencyEdgeKey(sourceId: string, targetId: string): string {
+  return JSON.stringify([sourceId, targetId])
+}
+
+/** Parse a key produced by `dependencyEdgeKey`. */
+export function parseDependencyEdgeKey(
+  key: string,
+): [string, string] | null {
+  try {
+    const parsed = JSON.parse(key) as unknown
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === 'string' &&
+      typeof parsed[1] === 'string'
+    ) {
+      return [parsed[0], parsed[1]]
+    }
+  } catch {
+    // Fall through
+  }
+  return null
+}
+
 /**
  * Deterministic Critical Path Method (CPM) forward/backward pass.
  *
@@ -134,7 +159,7 @@ export function analyzeCriticalPath(
       succs.get(depId)!.push(task.id)
       rawEdges.push({ sourceId: depId, targetId: task.id })
 
-      if (task.start < pred.end) {
+      if (task.start <= pred.end) {
         scheduleConflicts.push({
           taskId: task.id,
           taskName: task.name,
@@ -142,7 +167,10 @@ export function analyzeCriticalPath(
           predecessorId: pred.id,
           predecessorName: pred.name,
           predecessorEnd: pred.end,
-          overlapDays: diffDays(parseDate(task.start), parseDate(pred.end)),
+          overlapDays: Math.max(
+            1,
+            diffDays(parseDate(task.start), parseDate(pred.end)),
+          ),
         })
       }
     }
@@ -328,7 +356,7 @@ export function analyzeCriticalPath(
         criticalSet.has(targetId) &&
         sourceEf === targetEs
       edges.push({
-        key: `${sourceId}->${targetId}`,
+        key: dependencyEdgeKey(sourceId, targetId),
         sourceId,
         targetId,
         isCritical,
@@ -338,7 +366,7 @@ export function analyzeCriticalPath(
   } else {
     for (const { sourceId, targetId } of rawEdges) {
       edges.push({
-        key: `${sourceId}->${targetId}`,
+        key: dependencyEdgeKey(sourceId, targetId),
         sourceId,
         targetId,
         isCritical: false,

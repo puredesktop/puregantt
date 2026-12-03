@@ -55,16 +55,43 @@ function slugifyBaselineId(name: string): string {
   )
 }
 
+let baselineIdCounter = 0
+
+function randomBaselineToken(): string {
+  baselineIdCounter += 1
+  const uuid =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 8)
+      : Math.random().toString(36).slice(2, 10)
+  return `${Date.now().toString(36)}-${uuid}-${baselineIdCounter}`
+}
+
 function uniqueBaselineId(
   name: string,
   existing: readonly GanttBaseline[],
 ): string {
   const taken = new Set(existing.map(b => b.id))
-  const base = `baseline-${slugifyBaselineId(name)}`
-  if (!taken.has(base)) return base
-  let index = 2
-  while (taken.has(`${base}-${index}`)) index += 1
-  return `${base}-${index}`
+  const slug = slugifyBaselineId(name)
+  let candidate = `baseline-${slug}-${randomBaselineToken()}`
+  while (taken.has(candidate)) {
+    candidate = `baseline-${slug}-${randomBaselineToken()}`
+  }
+  return candidate
+}
+
+/** Prototype-safe lookup for a task snapshot inside a baseline. */
+export function getBaselineTaskSnapshot(
+  baseline: GanttBaseline | null | undefined,
+  taskId: string,
+): GanttBaselineTaskSnapshot | null {
+  if (!baseline || !isRecord(baseline.tasks)) return null
+  if (!Object.prototype.hasOwnProperty.call(baseline.tasks, taskId)) {
+    return null
+  }
+  const snap = baseline.tasks[taskId]
+  return isRecord(snap) && typeof snap.start === 'string' && typeof snap.end === 'string'
+    ? (snap as GanttBaselineTaskSnapshot)
+    : null
 }
 
 export function latestFinishDate(
@@ -87,7 +114,9 @@ export function createBaseline(
   const trimmedName =
     name.trim() || `Baseline ${existingBaselines.length + 1}`
   const id = uniqueBaselineId(trimmedName, existingBaselines)
-  const snapshots: Record<string, GanttBaselineTaskSnapshot> = {}
+  const snapshots: Record<string, GanttBaselineTaskSnapshot> = Object.create(
+    null,
+  ) as Record<string, GanttBaselineTaskSnapshot>
 
   for (const task of tasks) {
     snapshots[task.id] = {
@@ -192,7 +221,9 @@ export function normalizeBaselines(
         ? item.createdAt.trim()
         : new Date().toISOString()
 
-    const tasks: Record<string, GanttBaselineTaskSnapshot> = {}
+    const tasks: Record<string, GanttBaselineTaskSnapshot> = Object.create(
+      null,
+    ) as Record<string, GanttBaselineTaskSnapshot>
     if (isRecord(item.tasks)) {
       for (const [key, rawSnap] of Object.entries(item.tasks)) {
         const snap = normalizeTaskSnapshot(key, rawSnap)
@@ -233,7 +264,7 @@ export function compareTaskToBaseline(
   task: GanttTask,
   baseline: GanttBaseline,
 ): TaskBaselineVariance {
-  const snapshot = baseline.tasks[task.id] ?? null
+  const snapshot = getBaselineTaskSnapshot(baseline, task.id)
   if (!snapshot) {
     return {
       taskId: task.id,

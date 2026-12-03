@@ -31,28 +31,47 @@ export function findDependencyCycle(
 ): string[] | null {
   const byId = new Map(tasks.map(task => [task.id, task]))
   const state = new Map<string, 'visiting' | 'done'>()
+  const pathIndex = new Map<string, number>()
 
-  const visit = (id: string, path: string[]): string[] | null => {
-    const mark = state.get(id)
-    if (mark === 'done') return null
-    if (mark === 'visiting') {
-      return [...path.slice(path.indexOf(id)), id]
+  for (const root of tasks) {
+    if (state.has(root.id)) continue
+
+    const path: string[] = []
+    const stack: Array<{ id: string; deps: string[]; nextIdx: number }> = []
+
+    const pushNode = (id: string): void => {
+      const task = byId.get(id)
+      if (!task) return
+      state.set(id, 'visiting')
+      pathIndex.set(id, path.length)
+      path.push(id)
+      stack.push({ id, deps: dependencyIds(task), nextIdx: 0 })
     }
-    const task = byId.get(id)
-    if (!task) return null
-    state.set(id, 'visiting')
-    for (const dep of dependencyIds(task)) {
+
+    pushNode(root.id)
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!
+      if (frame.nextIdx >= frame.deps.length) {
+        stack.pop()
+        path.pop()
+        pathIndex.delete(frame.id)
+        state.set(frame.id, 'done')
+        continue
+      }
+
+      const dep = frame.deps[frame.nextIdx]!
+      frame.nextIdx += 1
       if (!byId.has(dep)) continue
-      const cycle = visit(dep, [...path, id])
-      if (cycle) return cycle
-    }
-    state.set(id, 'done')
-    return null
-  }
 
-  for (const task of tasks) {
-    const cycle = visit(task.id, [])
-    if (cycle) return cycle
+      const mark = state.get(dep)
+      if (mark === 'done') continue
+      if (mark === 'visiting') {
+        const startIdx = pathIndex.get(dep) ?? 0
+        return [...path.slice(startIdx), dep]
+      }
+      pushNode(dep)
+    }
   }
   return null
 }
