@@ -18,12 +18,33 @@ export interface GanttTask {
   milestone?: boolean
 }
 
+export interface GanttBaselineTaskSnapshot {
+  taskId: string
+  name: string
+  start: string
+  end: string
+  durationDays: number
+  milestone?: boolean
+}
+
+export interface GanttBaseline {
+  id: string
+  name: string
+  createdAt: string
+  tasks: Record<string, GanttBaselineTaskSnapshot>
+  projectFinishDate?: string | null
+}
+
 export interface GanttDocument {
   schemaVersion: 1
   title: string
   viewMode: GanttViewMode
   phases?: string[]
   tasks: GanttTask[]
+  /** Saved named baseline snapshots for planned-vs-actual schedule comparison. */
+  baselines?: GanttBaseline[]
+  /** Active baseline id selected for ghost-bar comparison (`undefined` means off). */
+  activeBaselineId?: string
   /**
    * The agent log: every agent write recorded with before/after task
    * snapshots, newest first. The log — not a review queue — is the
@@ -69,6 +90,7 @@ export interface GanttView {
   showDependencies: boolean
   showWeekends: boolean
   showOwners: boolean
+  showCriticalPath?: boolean
 }
 
 /** Read and patch the view; the same setters the sidebar controls use. */

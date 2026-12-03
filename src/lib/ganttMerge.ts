@@ -12,7 +12,15 @@ function mergeValues(base: string[] = [], local: string[] = [], remote: string[]
  * own. Phases are a plain list of names, merged by name.
  */
 export function mergeGantts(base: GanttDocument, local: GanttDocument, remote: GanttDocument): GanttDocument {
-  const merged = threeWayMerge(base, local, remote, { ownFields: ['viewMode'] })
+  const merged = threeWayMerge(base, local, remote, { ownFields: ['viewMode', 'activeBaselineId'] })
   const phases = mergeValues(base.phases, local.phases, remote.phases)
-  return phases.length || merged.phases ? { ...merged, phases } : merged
+  const next = phases.length || merged.phases ? { ...merged, phases } : merged
+  if (
+    next.activeBaselineId &&
+    !next.baselines?.some(baseline => baseline.id === next.activeBaselineId)
+  ) {
+    const { activeBaselineId: _dropped, ...rest } = next
+    return rest
+  }
+  return next
 }
