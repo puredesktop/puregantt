@@ -170,7 +170,7 @@ describe('named baselines', () => {
     })
   })
 
-  it('merges baselines across two copies while keeping activeBaselineId local', () => {
+  it('merges baselines across two copies and preserves one-sided baseline activation', () => {
     const b1 = createBaseline('Baseline 1', INITIAL_TASKS)
     const b2 = createBaseline('Baseline 2', INITIAL_TASKS, [b1])
     const base = {
@@ -178,12 +178,22 @@ describe('named baselines', () => {
       tasks: INITIAL_TASKS,
       baselines: [b1],
     }
+    // Both sides changed activeBaselineId -> local wins
     const local = { ...base, activeBaselineId: b1.id }
     const remote = { ...base, baselines: [b1, b2], activeBaselineId: b2.id }
 
     const merged = mergeGantts(base, local, remote)
     expect(merged.baselines?.map(b => b.id)).toEqual([b1.id, b2.id])
     expect(merged.activeBaselineId).toBe(b1.id)
+
+    // Remote saved & activated a baseline while local only edited a task -> activation survives
+    const localTaskOnly = {
+      ...base,
+      tasks: base.tasks.map(t => (t.id === 't1' ? { ...t, progress: 80 } : t)),
+    }
+    const mergedOneSided = mergeGantts(base, localTaskOnly, remote)
+    expect(mergedOneSided.activeBaselineId).toBe(b2.id)
+    expect(mergedOneSided.tasks.find(t => t.id === 't1')?.progress).toBe(80)
 
     // Deleting the last baseline in one copy while another copy adds a new baseline
     // preserves the newly added baseline and removes the deleted one.

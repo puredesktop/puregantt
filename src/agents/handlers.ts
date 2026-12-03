@@ -281,11 +281,18 @@ export async function createTasksHandler(
   if (typeof inputs === 'string') return agentToolErrorContent(inputs)
 
   const document = context.document
-  const taken = new Set(document.tasks.map(task => task.id))
+  const liveIds = new Set(document.tasks.map(task => task.id))
+  const taken = new Set(liveIds)
+  for (const baseline of document.baselines ?? []) {
+    for (const snapId of Object.keys(baseline.tasks)) {
+      taken.add(snapId)
+    }
+  }
   const created: GanttTask[] = []
   for (const input of inputs) {
     const id = uniqueTaskId(input.id ?? slugifyTaskId(input.name), taken)
     taken.add(id)
+    liveIds.add(id)
     created.push({
       id,
       name: input.name,
@@ -303,7 +310,7 @@ export async function createTasksHandler(
   // Dependencies must resolve against existing tasks or this batch.
   for (const task of created) {
     for (const dep of dependencyIds(task)) {
-      if (!taken.has(dep)) {
+      if (!liveIds.has(dep)) {
         return agentToolErrorContent(
           `Task "${task.name}" depends on unknown task id "${dep}". listTasks names the ids.`,
         )

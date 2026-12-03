@@ -20,7 +20,7 @@ export function mergeGantts(base: GanttDocument, local: GanttDocument, remote: G
     withBaselines(base),
     withBaselines(local),
     withBaselines(remote),
-    { ownFields: ['viewMode', 'activeBaselineId'] },
+    { ownFields: ['viewMode'] },
   )
   const phases = mergeValues(base.phases, local.phases, remote.phases)
   let next: GanttDocument = phases.length || merged.phases ? { ...merged, phases } : merged

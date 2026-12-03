@@ -510,6 +510,11 @@ export function GanttWorkspace({
     baselineInputRef.current?.select()
   }, [baselineDraftMode])
 
+  useEffect(() => {
+    setBaselineDraftMode('none')
+    setBaselineNameInput('')
+  }, [documentPath, activeBaseline?.id])
+
   const timeline = useMemo(() => {
     const source = document.tasks.length ? document.tasks : []
     const starts = source.map(task => parseDate(task.start))
@@ -621,6 +626,8 @@ export function GanttWorkspace({
           source.task.start,
           source.task.end,
         )
+        const milestoneHalfExtent = (26 + timeline.barHeight) / (2 * Math.SQRT2)
+        const sourceLeft = sourceStartOffset * timeline.scale
         const sourceWidth = source.task.milestone
           ? 26
           : Math.max(sourceDur * timeline.scale, 16)
@@ -628,8 +635,13 @@ export function GanttWorkspace({
           0,
           diffDays(timeline.start, parseDate(target.start)),
         )
-        const x1 = sourceStartOffset * timeline.scale + sourceWidth
-        const x2 = targetStartOffset * timeline.scale
+        const targetLeft = targetStartOffset * timeline.scale
+        const x1 = source.task.milestone
+          ? sourceLeft + 13 + milestoneHalfExtent
+          : sourceLeft + sourceWidth
+        const x2 = target.milestone
+          ? Math.max(0, targetLeft + 13 - milestoneHalfExtent)
+          : targetLeft
         const y1 =
           source.index * timeline.rowHeight +
           timeline.barTopOffset +

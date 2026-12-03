@@ -310,7 +310,8 @@ const fnTimelineOverview = defineAppFunction<GanttAgentToolContext>({
       })
 
     const criticalSet = new Set(graph.criticalTaskIds)
-    const criticalTasks = graph.criticalTaskIds
+    const primaryChainIds = graph.primaryCriticalChainIds
+    const criticalTasks = primaryChainIds
       .map(id => graph.byId.get(id))
       .filter((t): t is GanttTask => Boolean(t))
       .map(task => ({
@@ -357,7 +358,7 @@ const fnTimelineOverview = defineAppFunction<GanttAgentToolContext>({
     const summary =
       doc.tasks.length === 0
         ? `Timeline "${doc.title}" is empty (0 tasks, viewMode: ${doc.viewMode}).`
-        : `Timeline "${doc.title}": ${doc.tasks.length} task(s) (${span!.start} to ${span!.end}, ${durationWeightedProgress}% weighted progress, ${overdueTasks.length} overdue, ${graph.criticalTaskIds.length} on critical chain, ${graph.scheduleConflicts.length} dependency conflict(s)).`
+        : `Timeline "${doc.title}": ${doc.tasks.length} task(s) (${span!.start} to ${span!.end}, ${durationWeightedProgress}% weighted progress, ${overdueTasks.length} overdue, ${primaryChainIds.length} on critical chain, ${graph.scheduleConflicts.length} dependency conflict(s)).`
 
     return {
       summary,
@@ -390,7 +391,7 @@ const fnTimelineOverview = defineAppFunction<GanttAgentToolContext>({
         milestones,
         criticalChain: {
           totalDurationDays: graph.criticalDurationDays,
-          criticalTaskIds: graph.criticalTaskIds,
+          criticalTaskIds: primaryChainIds,
           criticalTasks,
           taskSlackDays,
         },
@@ -975,7 +976,7 @@ const fnShiftSchedule = defineAppFunction<GanttAgentToolContext>({
       for (const predId of graph.preds.get(task.id) ?? []) {
         if (!shifts.has(predId)) continue
         const predAfter = updatedById.get(predId)!
-        if (predAfter.end > task.start) {
+        if (predAfter.end >= task.start) {
           pinnedConflicts.push({
             pinnedTaskId: task.id,
             pinnedTaskName: task.name,
@@ -983,7 +984,10 @@ const fnShiftSchedule = defineAppFunction<GanttAgentToolContext>({
             predecessorId: predAfter.id,
             predecessorName: predAfter.name,
             predecessorNewEnd: predAfter.end,
-            overlapDays: diffDays(parseDate(task.start), parseDate(predAfter.end)),
+            overlapDays: Math.max(
+              1,
+              diffDays(parseDate(task.start), parseDate(predAfter.end)),
+            ),
           })
         }
       }
@@ -1228,7 +1232,13 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
     const skipWeekends = args.skipWeekends === true
     const mergePhases = args.mergePhases !== false
 
-    const taken = new Set(doc.tasks.map(t => t.id))
+    const liveIds = new Set(doc.tasks.map(t => t.id))
+    const taken = new Set(liveIds)
+    for (const baseline of doc.baselines ?? []) {
+      for (const snapId of Object.keys(baseline.tasks)) {
+        taken.add(snapId)
+      }
+    }
     const drafts: PlanTaskDraft[] = []
 
     for (const raw of rawTasks) {
@@ -1279,6 +1289,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
           : undefined
       const id = uniqueTaskId(requestedId ?? slugifyTaskId(name), taken)
       taken.add(id)
+      liveIds.add(id)
 
       const dependencies = Array.isArray(candidate.dependencies)
         ? candidate.dependencies
@@ -1319,7 +1330,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
             `Task "${draft.name}" cannot depend on itself.`,
           )
         }
-        if (!taken.has(dep)) {
+        if (!liveIds.has(dep)) {
           throw new AgentGanttToolError(
             `Task "${draft.name}" depends on unknown task id "${dep}".`,
           )
@@ -1453,7 +1464,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
     const span = documentSpan(combinedTasks)
     const graph = analyzeScheduleGraph(combinedTasks)
 
-    const resultSummary = `Built plan "${title ?? doc.title}": added ${created.length} task(s)${span ? ` (${span.start} to ${span.end})` : ''}; critical chain spans ${graph.criticalDurationDays}d across ${graph.criticalTaskIds.length} task(s).`
+    const resultSummary = `Built plan "${title ?? doc.title}": added ${created.length} task(s)${span ? ` (${span.start} to ${span.end})` : ''}; critical chain spans ${graph.criticalDurationDays}d across ${graph.primaryCriticalChainIds.length} task(s).`
 
     return {
       summary: resultSummary,
@@ -1464,7 +1475,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
         span,
         criticalChain: {
           totalDurationDays: graph.criticalDurationDays,
-          criticalTaskIds: graph.criticalTaskIds,
+          criticalTaskIds: graph.primaryCriticalChainIds,
         },
         artifactPaths: [path],
       },
