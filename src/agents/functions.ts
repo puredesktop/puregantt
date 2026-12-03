@@ -4,6 +4,10 @@ import {
 } from '@purescience/platform-ui/bridge/appFunctions'
 import { GANTT_VIEW_MODES } from '../constants'
 import {
+  analyzeCriticalPath,
+  inclusiveDurationDays,
+} from '../lib/criticalPath'
+import {
   diffDays,
   isIsoDate,
   parseDate,
@@ -11,7 +15,6 @@ import {
   todayDate,
 } from '../lib/ganttDates'
 import {
-  dependencyIds,
   findDependencyCycle,
   joinDependencies,
 } from '../lib/ganttDependencies'
@@ -36,10 +39,6 @@ function clampInt(
 ): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.max(min, Math.min(max, Math.floor(value)))
-}
-
-function inclusiveDurationDays(start: string, end: string): number {
-  return Math.max(1, diffDays(parseDate(start), parseDate(end)) + 1)
 }
 
 function isWeekend(iso: string): boolean {
@@ -88,197 +87,7 @@ function documentSpan(
   }
 }
 
-interface ScheduleConflict {
-  taskId: string
-  taskName: string
-  taskStart: string
-  predecessorId: string
-  predecessorName: string
-  predecessorEnd: string
-  overlapDays: number
-}
-
-interface DanglingDependency {
-  taskId: string
-  taskName: string
-  missingDependencyId: string
-}
-
-interface ScheduleGraphAnalysis {
-  byId: Map<string, GanttTask>
-  preds: Map<string, string[]>
-  succs: Map<string, string[]>
-  topoOrder: string[]
-  cycle: string[] | null
-  danglingDependencies: DanglingDependency[]
-  scheduleConflicts: ScheduleConflict[]
-  slackDays: Map<string, number>
-  criticalTaskIds: string[]
-  criticalDurationDays: number
-}
-
-function analyzeScheduleGraph(
-  tasks: readonly GanttTask[],
-): ScheduleGraphAnalysis {
-  const byId = new Map<string, GanttTask>()
-  const preds = new Map<string, string[]>()
-  const succs = new Map<string, string[]>()
-  for (const task of tasks) {
-    byId.set(task.id, task)
-    preds.set(task.id, [])
-    succs.set(task.id, [])
-  }
-
-  const danglingDependencies: DanglingDependency[] = []
-  const scheduleConflicts: ScheduleConflict[] = []
-
-  for (const task of tasks) {
-    for (const depId of dependencyIds(task)) {
-      const pred = byId.get(depId)
-      if (!pred) {
-        danglingDependencies.push({
-          taskId: task.id,
-          taskName: task.name,
-          missingDependencyId: depId,
-        })
-        continue
-      }
-      preds.get(task.id)!.push(depId)
-      succs.get(depId)!.push(task.id)
-      if (task.start < pred.end) {
-        scheduleConflicts.push({
-          taskId: task.id,
-          taskName: task.name,
-          taskStart: task.start,
-          predecessorId: pred.id,
-          predecessorName: pred.name,
-          predecessorEnd: pred.end,
-          overlapDays: diffDays(parseDate(task.start), parseDate(pred.end)),
-        })
-      }
-    }
-  }
-
-  const cycle = findDependencyCycle(tasks)
-
-  // Kahn's topological sort (deterministic tie-breaking by start date then id)
-  const inDegree = new Map<string, number>()
-  for (const task of tasks) {
-    inDegree.set(task.id, preds.get(task.id)!.length)
-  }
-  const ready = tasks
-    .filter(t => (inDegree.get(t.id) ?? 0) === 0)
-    .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
-    .map(t => t.id)
-
-  const topoOrder: string[] = []
-  while (ready.length > 0) {
-    const id = ready.shift()!
-    topoOrder.push(id)
-    for (const succId of succs.get(id) ?? []) {
-      const nextDeg = (inDegree.get(succId) ?? 1) - 1
-      inDegree.set(succId, nextDeg)
-      if (nextDeg === 0) {
-        ready.push(succId)
-        ready.sort((a, b) => {
-          const ta = byId.get(a)!
-          const tb = byId.get(b)!
-          return ta.start.localeCompare(tb.start) || a.localeCompare(b)
-        })
-      }
-    }
-  }
-  // If a pre-existing broken document has a cycle, append remaining tasks deterministically
-  if (topoOrder.length < tasks.length) {
-    const inTopo = new Set(topoOrder)
-    for (const task of tasks) {
-      if (!inTopo.has(task.id)) topoOrder.push(task.id)
-    }
-  }
-
-  const slackDays = new Map<string, number>()
-  let criticalTaskIds: string[] = []
-  let criticalDurationDays = 0
-
-  if (tasks.length > 0 && !cycle) {
-    const origin = parseDate(tasks.map(t => t.start).sort()[0]!)
-    const dur = new Map<string, number>()
-    const es = new Map<string, number>()
-    const ef = new Map<string, number>()
-
-    for (const id of topoOrder) {
-      const task = byId.get(id)!
-      const d = inclusiveDurationDays(task.start, task.end)
-      dur.set(id, d)
-      const schedStart = diffDays(origin, parseDate(task.start))
-      const taskPreds = preds.get(id)!
-      const earliestStart =
-        taskPreds.length === 0
-          ? schedStart
-          : Math.max(schedStart, ...taskPreds.map(p => ef.get(p) ?? 0))
-      es.set(id, earliestStart)
-      ef.set(id, earliestStart + d)
-    }
-
-    let projectFinish = 0
-    for (const finish of ef.values()) {
-      if (finish > projectFinish) projectFinish = finish
-    }
-    criticalDurationDays = projectFinish
-
-    const ls = new Map<string, number>()
-    const lf = new Map<string, number>()
-    for (let i = topoOrder.length - 1; i >= 0; i -= 1) {
-      const id = topoOrder[i]!
-      const taskSuccs = succs.get(id)!
-      const latestFinish =
-        taskSuccs.length === 0
-          ? projectFinish
-          : Math.min(...taskSuccs.map(s => ls.get(s) ?? projectFinish))
-      lf.set(id, latestFinish)
-      ls.set(id, latestFinish - dur.get(id)!)
-      slackDays.set(id, Math.max(0, ls.get(id)! - es.get(id)!))
-    }
-
-    // Reconstruct the primary critical chain ending at projectFinish
-    const finishCandidates = topoOrder
-      .filter(id => ef.get(id) === projectFinish && slackDays.get(id) === 0)
-      .sort((a, b) => {
-        const ta = byId.get(a)!
-        const tb = byId.get(b)!
-        return tb.end.localeCompare(ta.end) || a.localeCompare(b)
-      })
-
-    if (finishCandidates.length > 0) {
-      const chain: string[] = []
-      let cursor: string | null = finishCandidates[0]!
-      const visited = new Set<string>()
-      while (cursor && !visited.has(cursor)) {
-        visited.add(cursor)
-        chain.push(cursor)
-        const curEs: number = es.get(cursor)!
-        const critPreds: string[] = (preds.get(cursor) ?? [])
-          .filter(p => slackDays.get(p) === 0 && ef.get(p) === curEs)
-          .sort((a, b) => (ef.get(b) ?? 0) - (ef.get(a) ?? 0) || a.localeCompare(b))
-        cursor = critPreds[0] ?? null
-      }
-      criticalTaskIds = chain.reverse()
-    }
-  }
-
-  return {
-    byId,
-    preds,
-    succs,
-    topoOrder,
-    cycle,
-    danglingDependencies,
-    scheduleConflicts,
-    slackDays,
-    criticalTaskIds,
-    criticalDurationDays,
-  }
-}
+const analyzeScheduleGraph = analyzeCriticalPath
 
 function collectTransitive(
   startId: string,
@@ -501,7 +310,8 @@ const fnTimelineOverview = defineAppFunction<GanttAgentToolContext>({
       })
 
     const criticalSet = new Set(graph.criticalTaskIds)
-    const criticalTasks = graph.criticalTaskIds
+    const primaryChainIds = graph.primaryCriticalChainIds
+    const criticalTasks = primaryChainIds
       .map(id => graph.byId.get(id))
       .filter((t): t is GanttTask => Boolean(t))
       .map(task => ({
@@ -548,7 +358,7 @@ const fnTimelineOverview = defineAppFunction<GanttAgentToolContext>({
     const summary =
       doc.tasks.length === 0
         ? `Timeline "${doc.title}" is empty (0 tasks, viewMode: ${doc.viewMode}).`
-        : `Timeline "${doc.title}": ${doc.tasks.length} task(s) (${span!.start} to ${span!.end}, ${durationWeightedProgress}% weighted progress, ${overdueTasks.length} overdue, ${graph.criticalTaskIds.length} on critical chain, ${graph.scheduleConflicts.length} dependency conflict(s)).`
+        : `Timeline "${doc.title}": ${doc.tasks.length} task(s) (${span!.start} to ${span!.end}, ${durationWeightedProgress}% weighted progress, ${overdueTasks.length} overdue, ${primaryChainIds.length} on critical chain, ${graph.scheduleConflicts.length} dependency conflict(s)).`
 
     return {
       summary,
@@ -581,7 +391,7 @@ const fnTimelineOverview = defineAppFunction<GanttAgentToolContext>({
         milestones,
         criticalChain: {
           totalDurationDays: graph.criticalDurationDays,
-          criticalTaskIds: graph.criticalTaskIds,
+          criticalTaskIds: primaryChainIds,
           criticalTasks,
           taskSlackDays,
         },
@@ -1166,7 +976,7 @@ const fnShiftSchedule = defineAppFunction<GanttAgentToolContext>({
       for (const predId of graph.preds.get(task.id) ?? []) {
         if (!shifts.has(predId)) continue
         const predAfter = updatedById.get(predId)!
-        if (predAfter.end > task.start) {
+        if (predAfter.end >= task.start) {
           pinnedConflicts.push({
             pinnedTaskId: task.id,
             pinnedTaskName: task.name,
@@ -1174,7 +984,10 @@ const fnShiftSchedule = defineAppFunction<GanttAgentToolContext>({
             predecessorId: predAfter.id,
             predecessorName: predAfter.name,
             predecessorNewEnd: predAfter.end,
-            overlapDays: diffDays(parseDate(task.start), parseDate(predAfter.end)),
+            overlapDays: Math.max(
+              1,
+              diffDays(parseDate(task.start), parseDate(predAfter.end)),
+            ),
           })
         }
       }
@@ -1419,7 +1232,13 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
     const skipWeekends = args.skipWeekends === true
     const mergePhases = args.mergePhases !== false
 
-    const taken = new Set(doc.tasks.map(t => t.id))
+    const liveIds = new Set(doc.tasks.map(t => t.id))
+    const taken = new Set(liveIds)
+    for (const baseline of doc.baselines ?? []) {
+      for (const snapId of Object.keys(baseline.tasks)) {
+        taken.add(snapId)
+      }
+    }
     const drafts: PlanTaskDraft[] = []
 
     for (const raw of rawTasks) {
@@ -1470,6 +1289,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
           : undefined
       const id = uniqueTaskId(requestedId ?? slugifyTaskId(name), taken)
       taken.add(id)
+      liveIds.add(id)
 
       const dependencies = Array.isArray(candidate.dependencies)
         ? candidate.dependencies
@@ -1510,7 +1330,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
             `Task "${draft.name}" cannot depend on itself.`,
           )
         }
-        if (!taken.has(dep)) {
+        if (!liveIds.has(dep)) {
           throw new AgentGanttToolError(
             `Task "${draft.name}" depends on unknown task id "${dep}".`,
           )
@@ -1644,7 +1464,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
     const span = documentSpan(combinedTasks)
     const graph = analyzeScheduleGraph(combinedTasks)
 
-    const resultSummary = `Built plan "${title ?? doc.title}": added ${created.length} task(s)${span ? ` (${span.start} to ${span.end})` : ''}; critical chain spans ${graph.criticalDurationDays}d across ${graph.criticalTaskIds.length} task(s).`
+    const resultSummary = `Built plan "${title ?? doc.title}": added ${created.length} task(s)${span ? ` (${span.start} to ${span.end})` : ''}; critical chain spans ${graph.criticalDurationDays}d across ${graph.primaryCriticalChainIds.length} task(s).`
 
     return {
       summary: resultSummary,
@@ -1655,7 +1475,7 @@ const fnBuildPlan = defineAppFunction<GanttAgentToolContext>({
         span,
         criticalChain: {
           totalDurationDays: graph.criticalDurationDays,
-          criticalTaskIds: graph.criticalTaskIds,
+          criticalTaskIds: graph.primaryCriticalChainIds,
         },
         artifactPaths: [path],
       },

@@ -15,14 +15,35 @@
   --gantt-on-today: #202024;
   --gantt-weekend: rgba(255, 255, 255, 0.045);
   --gantt-dependency: #c9ccd4;
+  --gantt-dependency-dim: rgba(201, 204, 212, 0.28);
   --gantt-outlet: #ececef;
+  /* Critical/slip red and ahead green are lifted for dark panels so the 11px tags and 2px links stay legible
+     (about 6.6:1 and 8.9:1 against a #1e1f22 panel). */
+  --gantt-critical: #ff7a7a;
+  --gantt-critical-soft: rgba(255, 122, 122, 0.14);
+  --gantt-slip: #ff7a7a;
+  --gantt-slip-soft: rgba(255, 122, 122, 0.14);
+  --gantt-ahead: #5fd38d;
+  --gantt-ahead-soft: rgba(95, 211, 141, 0.13);
+  --gantt-ghost-fill: rgba(226, 232, 240, 0.1);
+  --gantt-ghost-stroke: rgba(226, 232, 240, 0.58);
 }
 
 /* Sepia: chrome follows the warm --n-* neutrals (look.ts); the weekend wash takes a warm tint to match. Bars, phases,
-   today and links keep their own colours. */
+   today and links keep their own colours; the analysis colours take a warmer, deeper cast so they hold contrast on
+   cream paper without reading as a cooler foreign red/green. */
 :root[data-platform-surface-palette='sepia']:not([data-platform-theme='dark']) .gantt-shell,
 :root[data-theme='sepia']:not([data-platform-theme='dark']) .gantt-shell {
   --gantt-weekend: rgb(90 60 20 / 0.045);
+  --gantt-dependency-dim: rgb(70 50 25 / 0.26);
+  --gantt-critical: #b3261e;
+  --gantt-critical-soft: rgb(179 38 30 / 0.1);
+  --gantt-slip: #b3261e;
+  --gantt-slip-soft: rgb(179 38 30 / 0.1);
+  --gantt-ahead: #2f6b2a;
+  --gantt-ahead-soft: rgb(47 107 42 / 0.1);
+  --gantt-ghost-fill: rgb(90 60 20 / 0.1);
+  --gantt-ghost-stroke: rgb(90 60 20 / 0.55);
 }
 
 html,
@@ -62,6 +83,15 @@ body {
   --gantt-on-accent: var(--pure-chrome-on-accent);
   --gantt-weekend: rgba(38, 42, 46, 0.035);
   --gantt-dependency: #252b33;
+  --gantt-dependency-dim: rgba(37, 43, 51, 0.24);
+  --gantt-critical: #c62828;
+  --gantt-critical-soft: rgba(198, 40, 40, 0.11);
+  --gantt-slip: #c62828;
+  --gantt-slip-soft: rgba(198, 40, 40, 0.11);
+  --gantt-ahead: #1b7a43;
+  --gantt-ahead-soft: rgba(27, 122, 67, 0.11);
+  --gantt-ghost-fill: rgba(47, 54, 64, 0.13);
+  --gantt-ghost-stroke: rgba(47, 54, 64, 0.56);
   /* The link handle reads the ink (never pure black), so it follows Sepia too; dark relights it below. */
   --gantt-outlet: var(--n-ink, #14171a);
   --gantt-bar-mix: #ffffff;
@@ -100,7 +130,7 @@ body {
   --gantt-phase-fitout-edge: oklch(0.43 0.11 228);
   display: grid;
   box-sizing: border-box;
-  grid-template-columns: var(--pure-chrome-sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--pure-chrome-sidebar-width, 264px) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   background: var(--gantt-bg);
@@ -502,8 +532,8 @@ body {
 
 .gantt-chart-panel {
   position: relative;
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   height: 100%;
   border-radius: 3px;
@@ -593,6 +623,7 @@ body {
 
 .gantt-project-timeline {
   position: relative;
+  flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
 }
@@ -760,8 +791,31 @@ body {
 }
 
 .gantt-dependency-line.is-selected {
+  marker-end: url('#gantt-arrow-selected');
   stroke: var(--gantt-accent);
   stroke-width: 3;
+}
+
+/* Critical links: whole-pixel width and mitred corners so the orthogonal
+   route reads as one straight-edged stroke in every theme. */
+.gantt-dependency-line.is-critical {
+  marker-end: url('#gantt-arrow-critical');
+  stroke: var(--gantt-critical);
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  stroke-width: 2;
+}
+
+.gantt-dependency-line.is-critical.is-selected {
+  marker-end: url('#gantt-arrow-selected');
+  stroke: var(--gantt-accent);
+  stroke-width: 3;
+}
+
+.gantt-dependency-line.is-dimmed {
+  marker-end: url('#gantt-arrow-dim');
+  stroke: var(--gantt-dependency-dim);
+  stroke-width: 1;
 }
 
 .gantt-dependency-preview {
@@ -771,8 +825,20 @@ body {
   stroke-width: 2;
 }
 
-.gantt-dependencies marker path {
+.gantt-dependencies marker#gantt-arrow path {
   fill: var(--gantt-dependency);
+}
+
+.gantt-dependencies marker#gantt-arrow-critical path {
+  fill: var(--gantt-critical);
+}
+
+.gantt-dependencies marker#gantt-arrow-selected path {
+  fill: var(--gantt-accent);
+}
+
+.gantt-dependencies marker#gantt-arrow-dim path {
+  fill: var(--gantt-dependency-dim);
 }
 
 .gantt-task-bar {
@@ -1167,12 +1233,14 @@ body {
 }
 
 .gantt-empty {
-  align-items: center;
+  z-index: 8;
+  align-content: center;
   color: var(--gantt-muted);
   display: grid;
   gap: 8px;
-  inset: 58px 0 0;
+  inset: 42px 0 0;
   justify-content: center;
+  pointer-events: none;
   position: absolute;
   text-align: center;
 }
@@ -1380,6 +1448,686 @@ body {
   [data-compact-room] .gantt-control-group input:not([type='checkbox']):not([type='range']),
   [data-compact-room] .gantt-selected input:not([type='checkbox']):not([type='range']),
   [data-compact-room] .gantt-control-group select {
+    font-size: 12px;
+  }
+}
+
+/* ── Phase 11 First Cut: Critical Path & Named Baseline Ghost Bars ─────────
+   Typography: every analysis surface is chrome, so it sets the UI face
+   (PureSans, --platform-typography-font-family) explicitly rather than
+   trusting form-control defaults; nothing here is long-form content, so the
+   content face (PureSerif, --platform-typography-font-family-content) is
+   not used. Scale: 12/600 controls, 12/400 meta, 11/600 tags and badges.
+   Shape: analysis highlights drawn on the data (critical bars, links, ghost
+   bars, badges, chips, the cycle banner) are 0px straight-edged; ordinary
+   controls keep the platform 3px radius in every state, so pressing one
+   never changes its shape. No edge stripes. */
+
+.gantt-analysis-stack {
+  --gantt-font-ui: var(--platform-typography-font-family);
+  display: grid;
+  min-width: 0;
+  border-bottom: 1px solid var(--pure-chrome-line);
+  background: var(--pure-chrome-bar);
+  font-family: var(--gantt-font-ui);
+}
+
+/* The toolbar row holds one control height whether the baseline group shows
+   its buttons or the name form, so the chart below never shifts. */
+.gantt-analysis-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: calc(var(--pure-chrome-control-height, 28px) + 12px);
+  padding: 6px var(--pure-chrome-inset);
+}
+
+.gantt-analysis-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.gantt-baseline-controls {
+  justify-content: flex-end;
+}
+
+.gantt-cp-toggle,
+.gantt-toolbar-btn,
+.gantt-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--pure-chrome-control-height, 28px);
+  border: 1px solid var(--n-btn-line, var(--pure-chrome-line));
+  border-bottom-color: var(--n-btn-foot, var(--pure-chrome-line));
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: var(--n-sheet, var(--pure-chrome-surface));
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.08);
+  color: var(--gantt-text);
+  cursor: pointer;
+  font: inherit;
+  font-family: var(--platform-typography-font-family);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+/* Long task names truncate inside their button instead of widening the row. */
+.gantt-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gantt-cp-toggle:hover:not(:disabled),
+.gantt-toolbar-btn:hover:not(:disabled),
+.gantt-banner-btn:hover:not(:disabled) {
+  border-color: var(--n-btn-foot, var(--pure-chrome-line));
+  background: var(--n-hover, var(--pure-chrome-hover));
+}
+
+.gantt-cp-toggle:focus-visible,
+.gantt-toolbar-btn:focus-visible,
+.gantt-banner-btn:focus-visible,
+.gantt-baseline-select:focus-visible,
+.gantt-baseline-input:focus-visible {
+  outline: 2px solid var(--gantt-accent);
+  outline-offset: 2px;
+}
+
+.gantt-cp-toggle:disabled,
+.gantt-toolbar-btn:disabled {
+  border-color: var(--n-fence, var(--pure-chrome-line));
+  background: var(--n-panel, var(--pure-chrome-surface));
+  box-shadow: none;
+  color: var(--gantt-muted);
+  cursor: default;
+}
+
+.gantt-cp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 0;
+  background: var(--gantt-critical);
+  flex: none;
+}
+
+/* Fixed width: "(4)", "(12)" and "Cycle" all occupy the same box, so the
+   toggle never resizes as the plan changes. */
+.gantt-cp-count {
+  min-width: 5ch;
+  color: var(--gantt-muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: left;
+}
+
+/* Pressed: the whole control takes the critical colour. Border width and
+   radius are unchanged, so nothing moves. */
+.gantt-cp-toggle.is-active {
+  border-color: var(--gantt-critical);
+  background: var(--gantt-critical-soft);
+  box-shadow: none;
+  color: var(--gantt-text);
+}
+
+.gantt-cp-toggle.is-active:hover:not(:disabled) {
+  border-color: var(--gantt-critical);
+  background: color-mix(in srgb, var(--gantt-critical) 20%, transparent);
+}
+
+.gantt-cp-toggle.is-active .gantt-cp-count,
+.gantt-cp-toggle.has-cycle .gantt-cp-count {
+  color: var(--gantt-critical);
+}
+
+.gantt-cp-toggle.has-cycle .gantt-cp-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--gantt-critical);
+}
+
+/* Always mounted (see GanttWorkspace.tsx); only its visibility changes. */
+.gantt-cp-meta {
+  color: var(--gantt-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.gantt-cp-meta.is-visible {
+  visibility: visible;
+}
+
+.gantt-baseline-select,
+.gantt-baseline-input {
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--pure-chrome-control-height, 28px);
+  border: 1px solid var(--n-btn-line, var(--pure-chrome-line));
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: var(--n-sheet, var(--pure-chrome-surface));
+  color: var(--gantt-text);
+  font: inherit;
+  font-family: var(--platform-typography-font-family);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 8px;
+}
+
+.gantt-baseline-input::placeholder {
+  color: var(--gantt-muted);
+  opacity: 1;
+}
+
+.gantt-baseline-select {
+  width: 168px;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+.gantt-baseline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.gantt-baseline-input {
+  width: 168px;
+  max-width: 100%;
+}
+
+.gantt-toolbar-btn-primary {
+  border-color: var(--p-text, var(--gantt-accent));
+  background: var(--p-text, var(--gantt-accent));
+  color: var(--p-on-text, var(--gantt-on-accent));
+}
+
+.gantt-toolbar-btn-primary:hover:not(:disabled) {
+  border-color: var(--p-deep, var(--gantt-accent));
+  background: var(--p-deep, var(--gantt-accent));
+}
+
+.gantt-toolbar-btn-danger:hover:not(:disabled) {
+  border-color: var(--gantt-danger);
+  color: var(--gantt-danger);
+}
+
+/* Cycle flag: a square, hairline-ruled strip whose first action is the fix. */
+.gantt-cycle-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  border-top: 1px solid var(--gantt-critical);
+  border-radius: 0;
+  background: var(--gantt-critical-soft);
+  padding: 6px var(--pure-chrome-inset);
+}
+
+.gantt-cycle-banner-copy {
+  display: flex;
+  flex: 1 1 260px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  color: var(--gantt-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.gantt-cycle-banner-copy strong {
+  color: var(--gantt-critical);
+  font-weight: 600;
+}
+
+/* The chain of task names may be long; it wraps rather than widening the panel. */
+.gantt-cycle-banner-copy span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gantt-cycle-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gantt-cycle-banner-actions .gantt-banner-btn {
+  max-width: 240px;
+}
+
+.gantt-banner-btn-fix,
+.gantt-jump-slip-btn {
+  border-color: var(--gantt-critical);
+  border-radius: 0;
+  background: var(--n-sheet, var(--pure-chrome-surface));
+  color: var(--gantt-critical);
+}
+
+.gantt-banner-btn-fix:hover:not(:disabled),
+.gantt-jump-slip-btn:hover:not(:disabled) {
+  border-color: var(--gantt-critical);
+  background: var(--gantt-critical-soft);
+}
+
+.gantt-cycle-banner-actions .gantt-banner-btn-fix {
+  max-width: 320px;
+}
+
+.gantt-baseline-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  border-top: 1px solid var(--pure-chrome-fence, var(--gantt-border));
+  background: var(--n-panel, var(--gantt-panel-soft));
+  padding: 6px var(--pure-chrome-inset);
+}
+
+.gantt-baseline-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gantt-baseline-summary-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--gantt-text);
+}
+
+.gantt-baseline-summary-name strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gantt-baseline-legend-swatch {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 8px;
+  border: 1px dashed var(--gantt-ghost-stroke);
+  border-radius: 0;
+  background: var(--gantt-ghost-fill);
+}
+
+.gantt-variance-chip {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
+  border: 1px solid var(--gantt-border);
+  border-radius: 0;
+  background: var(--n-sheet, var(--gantt-panel));
+  color: var(--gantt-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.gantt-variance-chip.is-slipped {
+  border-color: var(--gantt-slip);
+  background: var(--gantt-slip-soft);
+  color: var(--gantt-slip);
+}
+
+.gantt-variance-chip.is-ahead {
+  border-color: var(--gantt-ahead);
+  background: var(--gantt-ahead-soft);
+  color: var(--gantt-ahead);
+}
+
+/* Added tasks are neutral data, not identity: muted ink, dashed like a ghost. */
+.gantt-variance-chip.is-added {
+  border-style: dashed;
+  border-color: var(--gantt-ghost-stroke);
+  color: var(--gantt-text);
+}
+
+.gantt-jump-slip-btn {
+  max-width: min(100%, 360px);
+}
+
+/* Task bar Critical Path & Baseline states.
+   Critical bars are square with a 2px critical outline — no inset stripe —
+   so the highlight reads the same on Light, Sepia and Dark fills. */
+.gantt-task-bar.is-critical {
+  z-index: 3;
+  border: 2px solid var(--gantt-critical);
+  border-radius: 0;
+  box-shadow: 0 1px 2px rgba(20, 20, 20, 0.12);
+}
+
+.gantt-task-bar.is-critical.is-selected {
+  box-shadow: 0 0 0 2px var(--gantt-bg),
+    0 0 0 4px var(--gantt-accent);
+}
+
+.gantt-task-bar.is-critical .gantt-task-progress {
+  border-radius: 0;
+}
+
+.gantt-task-bar.is-non-critical {
+  opacity: 0.44;
+}
+
+.gantt-task-bar.is-non-critical:hover,
+.gantt-task-bar.is-non-critical.is-selected {
+  opacity: 0.88;
+}
+
+.gantt-task-bar.is-cyclic {
+  border: 2px dashed var(--gantt-critical);
+  border-radius: 0;
+}
+
+/* Slip/ahead flag: an upright square tag just past the bar's end. Milestone
+   flags are rendered beside the (rotated) diamond with inline left/top. */
+.gantt-bar-variance-tag {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: calc(100% + 16px);
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 16px;
+  border-radius: 0;
+  font-family: var(--platform-typography-font-family);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+  padding: 0 4px;
+  pointer-events: none;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.gantt-bar-variance-tag.is-slipped {
+  border: 1px solid var(--gantt-slip);
+  background: var(--gantt-slip-soft);
+  color: var(--gantt-slip);
+}
+
+.gantt-bar-variance-tag.is-ahead {
+  border: 1px solid var(--gantt-ahead);
+  background: var(--gantt-ahead-soft);
+  color: var(--gantt-ahead);
+}
+
+/* Baseline ghost bars: the planned span in a lane under the live bar —
+   square, dashed, low-fill, so they read as "where it was" in every theme
+   without competing with the live bar. Slip/ahead only tints the stroke. */
+.gantt-baseline-ghost {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  border: 1px dashed var(--gantt-ghost-stroke);
+  border-radius: 0;
+  background: var(--gantt-ghost-fill);
+  pointer-events: none;
+}
+
+.gantt-baseline-ghost.is-slipped {
+  border-color: var(--gantt-slip);
+}
+
+.gantt-baseline-ghost.is-ahead {
+  border-color: var(--gantt-ahead);
+}
+
+/* Size and centre come from GanttWorkspace.tsx (ghostHeight square). */
+.gantt-baseline-ghost.is-milestone-ghost {
+  transform: rotate(45deg);
+  transform-origin: center;
+}
+
+/* Task list: critical rows are marked by their badge, not an edge stripe,
+   so the platform's selected-row edge (--p-chosen-edge) is never overridden. */
+.gantt-task-label.is-non-critical strong,
+.gantt-task-label.is-non-critical .gantt-task-label-meta-text {
+  opacity: 0.62;
+}
+
+.gantt-task-label.is-cyclic:not(.is-selected) {
+  background: var(--gantt-critical-soft);
+}
+
+.gantt-task-label.is-cyclic strong {
+  color: var(--gantt-critical);
+}
+
+.gantt-task-label .gantt-task-label-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gantt-task-label-meta-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.gantt-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  height: 16px;
+  border-radius: 0;
+  font-family: var(--platform-typography-font-family);
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.gantt-badge-critical {
+  border: 1px solid var(--gantt-critical);
+  background: var(--gantt-critical-soft);
+  color: var(--gantt-critical);
+}
+
+.gantt-badge-slack {
+  border: 1px solid var(--gantt-border);
+  background: var(--gantt-panel-soft);
+  color: var(--gantt-muted);
+}
+
+.gantt-badge-variance.is-slipped {
+  border: 1px solid var(--gantt-slip);
+  background: var(--gantt-slip-soft);
+  color: var(--gantt-slip);
+}
+
+.gantt-badge-variance.is-ahead {
+  border: 1px solid var(--gantt-ahead);
+  background: var(--gantt-ahead-soft);
+  color: var(--gantt-ahead);
+}
+
+.gantt-badge-variance.is-on-baseline {
+  border: 1px solid var(--gantt-border);
+  background: var(--gantt-panel-soft);
+  color: var(--gantt-muted);
+}
+
+/* Added since the baseline: neutral data (the accent is identity, not meaning). */
+.gantt-badge-variance.is-added {
+  border: 1px dashed var(--gantt-ghost-stroke);
+  background: transparent;
+  color: var(--gantt-text);
+}
+
+/* Selected task inspector metrics block */
+.gantt-inspector-metrics {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  border-top: 1px solid var(--gantt-border);
+  padding-top: 8px;
+  margin-top: 2px;
+  font-family: var(--platform-typography-font-family);
+}
+
+.gantt-inspector-metric-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--gantt-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.gantt-inspector-metric-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gantt-inspector-metric-row strong {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 5px;
+  min-width: 0;
+  color: var(--gantt-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.gantt-inspector-dates {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--gantt-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+/* Narrow: zero horizontal overflow at 768 and 390. Every row wraps, every
+   free-text control shares the line, and long task names truncate inside
+   their buttons (.gantt-btn-label). */
+@media (max-width: 768px) {
+  .gantt-analysis-toolbar,
+  .gantt-cycle-banner,
+  .gantt-baseline-summary {
+    padding: 6px 12px;
+  }
+
+  .gantt-analysis-group,
+  .gantt-baseline-controls,
+  .gantt-baseline-form {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+  .gantt-baseline-select,
+  .gantt-baseline-input {
+    flex: 1 1 140px;
+    width: auto;
+    max-width: 100%;
+  }
+
+  .gantt-cycle-banner-actions,
+  .gantt-cycle-banner-actions .gantt-banner-btn,
+  .gantt-cycle-banner-actions .gantt-banner-btn-fix,
+  .gantt-jump-slip-btn {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  /* The fix spans the row so the one action that matters is the easy press. */
+  .gantt-cycle-banner-actions .gantt-banner-btn-fix {
+    flex: 1 1 100%;
+  }
+
+  .gantt-jump-slip-btn {
+    flex: 1 1 100%;
+  }
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .gantt-cp-toggle,
+  .gantt-toolbar-btn,
+  .gantt-banner-btn,
+  .gantt-baseline-select,
+  .gantt-baseline-input {
+    min-height: 44px;
+  }
+
+  .gantt-baseline-select,
+  .gantt-baseline-input {
+    font-size: 16px;
+  }
+}
+
+@media (pointer: fine) and (max-width: 768px) {
+  [data-compact-room] .gantt-cp-toggle,
+  [data-compact-room] .gantt-toolbar-btn,
+  [data-compact-room] .gantt-banner-btn,
+  [data-compact-room] .gantt-baseline-select,
+  [data-compact-room] .gantt-baseline-input {
+    min-height: 0;
     font-size: 12px;
   }
 }

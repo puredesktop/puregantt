@@ -3,6 +3,7 @@ import {
   GANTT_DOCUMENT_FILE,
   GANTT_EXPORTS_DIR,
 } from '../constants'
+import { normalizeBaselines } from './baselines'
 import { isIsoDate } from './ganttDates'
 import type {
   GanttAgentLogEntry,
@@ -120,6 +121,17 @@ export function parseGanttDocument(raw: string): GanttDocument {
         .map((task, index) => normalizeTask(task, index))
         .filter((task): task is GanttTask => Boolean(task))
     : []
+  const baselines = normalizeBaselines(parsed.baselines)
+  const rawActiveBaselineId =
+    typeof parsed.activeBaselineId === 'string' && parsed.activeBaselineId.trim()
+      ? parsed.activeBaselineId.trim()
+      : undefined
+  const activeBaselineId =
+    rawActiveBaselineId &&
+    baselines?.some(baseline => baseline.id === rawActiveBaselineId)
+      ? rawActiveBaselineId
+      : undefined
+
   return {
     schemaVersion: 1,
     title:
@@ -129,6 +141,8 @@ export function parseGanttDocument(raw: string): GanttDocument {
     viewMode: isViewMode(parsed.viewMode) ? parsed.viewMode : 'Month',
     phases: normalizePhases(parsed.phases),
     tasks,
+    ...(baselines ? { baselines } : {}),
+    ...(activeBaselineId ? { activeBaselineId } : {}),
     agentLog: normalizeAgentLog(parsed.agentLog),
     updatedAt:
       typeof parsed.updatedAt === 'string'

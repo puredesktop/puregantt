@@ -1,5 +1,6 @@
 import { compactPart } from '../hooks/useCompactInRoom'
 import {
+  Fragment,
   useEffect,
   useId,
   useMemo,
@@ -14,6 +15,19 @@ import {
   type WheelEvent,
 } from 'react'
 import { openAgentDrawer } from '../bridge/platformBridge'
+import {
+  comparePlanToBaseline,
+  createBaseline,
+  deleteBaseline,
+  getBaselineTaskSnapshot,
+  renameBaseline,
+} from '../lib/baselines'
+import {
+  analyzeCriticalPath,
+  dependencyEdgeKey,
+  inclusiveDurationDays,
+  parseDependencyEdgeKey,
+} from '../lib/criticalPath'
 import {
   addDays,
   diffDays,
@@ -32,6 +46,7 @@ import { GANTT_SAMPLES } from '../lib/ganttSamples'
 import { GANTT_VIEW_MODES } from '../constants'
 import { documentRefs, phaseRefs, taskRefs } from '../lib/agentRefs'
 import type {
+  GanttBaseline,
   GanttDocument,
   GanttTask,
   GanttView,
@@ -137,9 +152,17 @@ function endOfYear(date: Date): Date {
   return new Date(date.getFullYear(), 11, 31)
 }
 
-function nextTaskId(tasks: GanttTask[]): string {
+function nextTaskId(
+  tasks: readonly GanttTask[],
+  baselines: readonly GanttBaseline[] = [],
+): string {
   let index = tasks.length + 1
   const ids = new Set(tasks.map(task => task.id))
+  for (const baseline of baselines) {
+    for (const snapId of Object.keys(baseline.tasks)) {
+      ids.add(snapId)
+    }
+  }
   while (ids.has(`task-${index}`)) index += 1
   return `task-${index}`
 }
@@ -347,6 +370,11 @@ export function GanttWorkspace({
   const [showDependencies, setShowDependencies] = useState(true)
   const [showWeekends, setShowWeekends] = useState(true)
   const [showOwners, setShowOwners] = useState(true)
+  const [showCriticalPath, setShowCriticalPath] = useState(false)
+  const [baselineDraftMode, setBaselineDraftMode] = useState<
+    'none' | 'save' | 'rename'
+  >('none')
+  const [baselineNameInput, setBaselineNameInput] = useState('')
   const [selectedDependencyKey, setSelectedDependencyKey] = useState<
     string | null
   >(null)
@@ -358,6 +386,7 @@ export function GanttWorkspace({
   const documentRef = useRef(document)
   const selectedNameInputRef = useRef<HTMLInputElement | null>(null)
   const inlineNameInputRef = useRef<HTMLInputElement | null>(null)
+  const baselineInputRef = useRef<HTMLInputElement | null>(null)
   const timelineScrollRef = useRef<HTMLDivElement | null>(null)
   const timelineBodyRef = useRef<HTMLDivElement | null>(null)
   const taskLabelsRef = useRef<HTMLDivElement | null>(null)
@@ -435,6 +464,28 @@ export function GanttWorkspace({
     [document.tasks],
   )
 
+  const baselines = document.baselines ?? []
+  const activeBaseline = useMemo(
+    () =>
+      baselines.find(baseline => baseline.id === document.activeBaselineId) ??
+      null,
+    [baselines, document.activeBaselineId],
+  )
+
+  const criticalPath = useMemo(
+    () => analyzeCriticalPath(document.tasks),
+    [document.tasks],
+  )
+  const criticalPathActive = showCriticalPath && !criticalPath.hasCycle
+
+  const baselineComparison = useMemo(
+    () =>
+      activeBaseline
+        ? comparePlanToBaseline(document.tasks, activeBaseline)
+        : null,
+    [activeBaseline, document.tasks],
+  )
+
   const filteredTasks = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return document.tasks.filter(task => {
@@ -453,11 +504,29 @@ export function GanttWorkspace({
     filteredTasksRef.current = filteredTasks
   }, [filteredTasks])
 
+  useEffect(() => {
+    if (baselineDraftMode === 'none') return
+    baselineInputRef.current?.focus()
+    baselineInputRef.current?.select()
+  }, [baselineDraftMode])
+
+  useEffect(() => {
+    setBaselineDraftMode('none')
+    setBaselineNameInput('')
+  }, [documentPath, activeBaseline?.id])
 
   const timeline = useMemo(() => {
     const source = document.tasks.length ? document.tasks : []
     const starts = source.map(task => parseDate(task.start))
     const ends = source.map(task => parseDate(task.end))
+    if (activeBaseline) {
+      for (const task of source) {
+        const snap = getBaselineTaskSnapshot(activeBaseline, task.id)
+        if (!snap) continue
+        starts.push(parseDate(snap.start))
+        ends.push(parseDate(snap.end))
+      }
+    }
     const min =
       starts.length > 0
         ? new Date(Math.min(...starts.map(date => date.getTime())))
@@ -480,7 +549,18 @@ export function GanttWorkspace({
         : endOfMonth(max)
     const days = Math.max(1, diffDays(start, end) + 1)
     const scale = scaleFor(document.viewMode, zoom, gestureZoom)
-    const rowHeight = density === 'compact' ? 36 : 48
+    const hasBaselineLane = activeBaseline !== null
+    const rowHeight = hasBaselineLane
+      ? density === 'compact'
+        ? 46
+        : 58
+      : density === 'compact'
+      ? 36
+      : 48
+    const barTopOffset = hasBaselineLane ? 6 : 7
+    const barHeight = hasBaselineLane ? rowHeight - 24 : rowHeight - 14
+    const ghostTopOffset = hasBaselineLane ? barTopOffset + barHeight + 3 : 0
+    const ghostHeight = hasBaselineLane ? 8 : 0
     const labelWidth = 260
     const chartWidth = Math.max(days * scale, 720)
     const bodyHeight = Math.max(filteredTasks.length * rowHeight, 240)
@@ -501,6 +581,10 @@ export function GanttWorkspace({
       days,
       scale,
       rowHeight,
+      barTopOffset,
+      barHeight,
+      ghostTopOffset,
+      ghostHeight,
       labelWidth,
       chartWidth,
       bodyHeight,
@@ -509,6 +593,7 @@ export function GanttWorkspace({
       todayOffset,
     }
   }, [
+    activeBaseline,
     density,
     document.tasks,
     document.viewMode,
@@ -524,29 +609,80 @@ export function GanttWorkspace({
   )
 
   const dependencyLines = useMemo(() => {
-    if (!showDependencies) return []
-    return filteredTasks.flatMap((target, targetIndex) =>
+    if (!showDependencies && !criticalPathActive) return []
+    const lines = filteredTasks.flatMap((target, targetIndex) =>
       dependencyIds(target).flatMap(sourceId => {
         const source = visibleTaskMap.get(sourceId)
         if (!source) return []
-        const sourceEnd = diffDays(timeline.start, parseDate(source.task.end))
-        const targetStart = diffDays(timeline.start, parseDate(target.start))
-        const y1 = source.index * timeline.rowHeight + timeline.rowHeight / 2
-        const y2 = targetIndex * timeline.rowHeight + timeline.rowHeight / 2
-        const x1 = Math.max(0, sourceEnd * timeline.scale)
-        const x2 = Math.max(0, targetStart * timeline.scale)
-        const mid = Math.max(x1 + 16, x2 - 16)
+        const key = dependencyEdgeKey(sourceId, target.id)
+        const isCritical =
+          criticalPathActive && criticalPath.criticalEdgeIdSet.has(key)
+        if (!showDependencies && !isCritical) return []
+        const sourceStartOffset = Math.max(
+          0,
+          diffDays(timeline.start, parseDate(source.task.start)),
+        )
+        const sourceDur = inclusiveDurationDays(
+          source.task.start,
+          source.task.end,
+        )
+        const milestoneHalfExtent = (26 + timeline.barHeight) / (2 * Math.SQRT2)
+        const sourceLeft = sourceStartOffset * timeline.scale
+        const sourceWidth = source.task.milestone
+          ? 26
+          : Math.max(sourceDur * timeline.scale, 16)
+        const targetStartOffset = Math.max(
+          0,
+          diffDays(timeline.start, parseDate(target.start)),
+        )
+        const targetLeft = targetStartOffset * timeline.scale
+        const x1 = source.task.milestone
+          ? sourceLeft + 13 + milestoneHalfExtent
+          : sourceLeft + sourceWidth
+        const x2 = target.milestone
+          ? Math.max(0, targetLeft + 13 - milestoneHalfExtent)
+          : targetLeft
+        const y1 =
+          source.index * timeline.rowHeight +
+          timeline.barTopOffset +
+          timeline.barHeight / 2
+        const y2 =
+          targetIndex * timeline.rowHeight +
+          timeline.barTopOffset +
+          timeline.barHeight / 2
+        let points: string
+        if (x2 >= x1 + 14) {
+          const mid = x1 + Math.min(20, (x2 - x1) / 2)
+          points = `${x1},${y1} ${mid},${y1} ${mid},${y2} ${x2},${y2}`
+        } else {
+          const laneY =
+            y2 >= y1
+              ? (source.index + 1) * timeline.rowHeight - 2
+              : source.index * timeline.rowHeight + 2
+          const exitX = x1 + 10
+          const entryX = Math.max(2, x2 - 10)
+          points = `${x1},${y1} ${exitX},${y1} ${exitX},${laneY} ${entryX},${laneY} ${entryX},${y2} ${x2},${y2}`
+        }
         return [
           {
-            key: `${sourceId}->${target.id}`,
+            key,
             sourceId,
             targetId: target.id,
-            points: `${x1},${y1} ${mid},${y1} ${mid},${y2} ${x2},${y2}`,
+            isCritical,
+            points,
           },
         ]
       }),
     )
-  }, [filteredTasks, showDependencies, timeline, visibleTaskMap])
+    return lines.sort((a, b) => Number(a.isCritical) - Number(b.isCritical))
+  }, [
+    criticalPath.criticalEdgeIdSet,
+    criticalPathActive,
+    filteredTasks,
+    showDependencies,
+    timeline,
+    visibleTaskMap,
+  ])
 
   const updateDocument = (patch: Partial<GanttDocument>): void => {
     const nextDocument = {
@@ -842,8 +978,10 @@ export function GanttWorkspace({
   }
 
   const addTask = (name = 'New task'): void => {
-    const id = nextTaskId(document.tasks)
-    const start = selectedTask?.end ?? todayDate()
+    const id = nextTaskId(document.tasks, document.baselines)
+    const start = selectedTask
+      ? formatDate(addDays(parseDate(selectedTask.end), 1))
+      : todayDate()
     const task: GanttTask = {
       id,
       name,
@@ -881,7 +1019,10 @@ export function GanttWorkspace({
     const end = formatDate(
       addDays(parseDate(start), defaultTaskDuration(document.viewMode) - 1),
     )
-    const id = nextTaskId(documentRef.current.tasks)
+    const id = nextTaskId(
+      documentRef.current.tasks,
+      documentRef.current.baselines,
+    )
     const inheritedPhase =
       phaseFilter !== 'all'
         ? phaseFilter
@@ -916,6 +1057,110 @@ export function GanttWorkspace({
     })
   }
 
+  const openSaveBaseline = (): void => {
+    setBaselineDraftMode('save')
+    setBaselineNameInput(`Baseline ${baselines.length + 1}`)
+  }
+
+  const openRenameBaseline = (): void => {
+    if (!activeBaseline) return
+    setBaselineDraftMode('rename')
+    setBaselineNameInput(activeBaseline.name)
+  }
+
+  const cancelBaselineDraft = (): void => {
+    setBaselineDraftMode('none')
+    setBaselineNameInput('')
+  }
+
+  const commitBaselineDraft = (): void => {
+    if (baselineDraftMode === 'save') {
+      const nextBaseline = createBaseline(
+        baselineNameInput,
+        documentRef.current.tasks,
+        documentRef.current.baselines ?? [],
+      )
+      updateDocument({
+        baselines: [...(documentRef.current.baselines ?? []), nextBaseline],
+        activeBaselineId: nextBaseline.id,
+      })
+      setBaselineDraftMode('none')
+      setBaselineNameInput('')
+      return
+    }
+    if (baselineDraftMode === 'rename' && activeBaseline) {
+      const trimmed = baselineNameInput.trim()
+      if (trimmed) {
+        updateDocument({
+          baselines: renameBaseline(
+            documentRef.current.baselines ?? [],
+            activeBaseline.id,
+            trimmed,
+          ),
+        })
+      }
+      setBaselineDraftMode('none')
+      setBaselineNameInput('')
+    }
+  }
+
+  const selectActiveBaseline = (baselineId: string): void => {
+    setBaselineDraftMode('none')
+    updateDocument({ activeBaselineId: baselineId || undefined })
+  }
+
+  const removeActiveBaseline = (): void => {
+    if (!activeBaseline) return
+    const remaining = deleteBaseline(
+      documentRef.current.baselines ?? [],
+      activeBaseline.id,
+    )
+    setBaselineDraftMode('none')
+    updateDocument({
+      baselines: remaining,
+      activeBaselineId: undefined,
+    })
+  }
+
+  const jumpToTask = (taskId: string): void => {
+    const task = documentRef.current.tasks.find(item => item.id === taskId)
+    if (!task) return
+    const isCurrentlyVisible = filteredTasksRef.current.some(
+      item => item.id === taskId,
+    )
+    if (!isCurrentlyVisible) {
+      setQuery('')
+      setPhaseFilter('all')
+    }
+    setSelectedDependencyKey(null)
+    setProgressTaskId(null)
+    setSelectedTaskId(taskId)
+    window.requestAnimationFrame(() => {
+      const scrollTarget = timelineScrollRef.current
+      if (!scrollTarget) return
+      const visibleList = isCurrentlyVisible
+        ? filteredTasksRef.current
+        : documentRef.current.tasks
+      const rowIndex = Math.max(
+        0,
+        visibleList.findIndex(item => item.id === taskId),
+      )
+      const startOffset = Math.max(
+        0,
+        diffDays(timeline.start, parseDate(task.start)),
+      )
+      const targetLeft = Math.max(0, startOffset * timeline.scale - 80)
+      const targetTop = Math.max(0, rowIndex * timeline.rowHeight - 40)
+      scrollTarget.scrollLeft = targetLeft
+      scrollTarget.scrollTop = targetTop
+      syncTaskLabelScroll(scrollTarget.scrollTop)
+    })
+  }
+
+  const breakCycleEdge = (sourceId: string, targetId: string): void => {
+    removeDependency(sourceId, targetId)
+  }
+
   // The drawer's setView tool and the sidebar controls share this state.
   viewRef.current = {
     get: (): GanttView => ({
@@ -925,6 +1170,7 @@ export function GanttWorkspace({
       showDependencies,
       showWeekends,
       showOwners,
+      showCriticalPath,
     }),
     set: (patch: Partial<GanttView>) => {
       if (patch.phaseFilter !== undefined) setPhaseFilter(patch.phaseFilter)
@@ -937,6 +1183,8 @@ export function GanttWorkspace({
         setShowDependencies(patch.showDependencies)
       if (patch.showWeekends !== undefined) setShowWeekends(patch.showWeekends)
       if (patch.showOwners !== undefined) setShowOwners(patch.showOwners)
+      if (patch.showCriticalPath !== undefined)
+        setShowCriticalPath(patch.showCriticalPath)
     },
     phases: () => phases,
   }
@@ -1072,7 +1320,7 @@ export function GanttWorkspace({
     if (dependencyIds(target).includes(sourceId)) {
       setSelectedTaskId(null)
       setProgressTaskId(null)
-      setSelectedDependencyKey(`${sourceId}->${targetId}`)
+      setSelectedDependencyKey(dependencyEdgeKey(sourceId, targetId))
       return
     }
     const nextTasks = linkTasks(tasks, sourceId, targetId)
@@ -1091,7 +1339,7 @@ export function GanttWorkspace({
     updateDocument({ tasks: nextTasks })
     setSelectedTaskId(null)
     setProgressTaskId(null)
-    setSelectedDependencyKey(`${sourceId}->${targetId}`)
+    setSelectedDependencyKey(dependencyEdgeKey(sourceId, targetId))
   }
 
   const editDependencies = (taskId: string, value: string): void => {
@@ -1108,8 +1356,9 @@ export function GanttWorkspace({
 
   const deleteSelectedDependency = (): void => {
     if (!selectedDependencyKey) return
-    const [sourceId, targetId] = selectedDependencyKey.split('->')
-    if (!sourceId || !targetId) return
+    const parsed = parseDependencyEdgeKey(selectedDependencyKey)
+    if (!parsed) return
+    const [sourceId, targetId] = parsed
     setSelectedDependencyKey(null)
     removeDependency(sourceId, targetId)
   }
@@ -1123,7 +1372,9 @@ export function GanttWorkspace({
     )
     setSelectedDependencyKey(currentKey => {
       if (!currentKey) return currentKey
-      const [sourceId, targetId] = currentKey.split('->')
+      const parsed = parseDependencyEdgeKey(currentKey)
+      if (!parsed) return currentKey
+      const [sourceId, targetId] = parsed
       return sourceId === taskId || targetId === taskId ? null : currentKey
     })
     updateDocument({ tasks: removeTask(documentRef.current.tasks, taskId) })
@@ -1495,6 +1746,70 @@ export function GanttWorkspace({
                 />
                 Milestone
               </label>
+              {(() => {
+                const metrics = criticalPath.tasks.get(selectedTask.id)
+                const variance = baselineComparison?.byTaskId.get(selectedTask.id)
+                return (
+                  <div className="gantt-inspector-metrics">
+                    <div className="gantt-inspector-metric-row">
+                      <span>Schedule</span>
+                      <strong>
+                        {inclusiveDurationDays(
+                          selectedTask.start,
+                          selectedTask.end,
+                        )}
+                        d
+                        {!criticalPath.hasCycle && metrics ? (
+                          <em
+                            className={`gantt-badge ${
+                              metrics.isCritical
+                                ? 'gantt-badge-critical'
+                                : 'gantt-badge-slack'
+                            }`}
+                          >
+                            {metrics.isCritical
+                              ? '0d slack · Critical'
+                              : `+${metrics.totalSlack}d slack`}
+                          </em>
+                        ) : null}
+                      </strong>
+                    </div>
+                    {!criticalPath.hasCycle && metrics ? (
+                      <div className="gantt-inspector-dates">
+                        <span>
+                          Early: {metrics.earlyStartDate} →{' '}
+                          {metrics.earlyFinishDate}
+                        </span>
+                        <span>
+                          Late: {metrics.lateStartDate} →{' '}
+                          {metrics.lateFinishDate}
+                        </span>
+                      </div>
+                    ) : null}
+                    {variance && activeBaseline ? (
+                      <div className="gantt-inspector-metric-row">
+                        <span>{activeBaseline.name}</span>
+                        <strong>
+                          <em
+                            className={`gantt-badge gantt-badge-variance is-${variance.status}`}
+                          >
+                            {variance.label}
+                          </em>
+                        </strong>
+                      </div>
+                    ) : null}
+                    {variance?.snapshot ? (
+                      <div className="gantt-inspector-dates">
+                        <span>
+                          Planned: {variance.snapshot.start} →{' '}
+                          {variance.snapshot.end} ({variance.snapshot.durationDays}
+                          d)
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })()}
             </div>
           ) : (
             <p className="gantt-muted">Select a task on the timeline.</p>
@@ -1558,7 +1873,282 @@ export function GanttWorkspace({
               Ask the agent
             </button>
           </div>
-          <div className="gantt-project-timeline">
+          <div className="gantt-analysis-stack">
+            <div
+              className="gantt-analysis-toolbar"
+              role="toolbar"
+              aria-label="Schedule analysis controls"
+            >
+              <div className="gantt-analysis-group">
+                <button
+                  type="button"
+                  className={`gantt-cp-toggle ${
+                    showCriticalPath ? 'is-active' : ''
+                  } ${criticalPath.hasCycle ? 'has-cycle' : ''}`}
+                  aria-pressed={showCriticalPath}
+                  title={
+                    criticalPath.hasCycle
+                      ? 'Critical Path is paused until the dependency cycle is removed'
+                      : 'Highlight tasks with zero slack and the links between them'
+                  }
+                  onClick={() => setShowCriticalPath(current => !current)}
+                >
+                  <span className="gantt-cp-dot" aria-hidden="true" />
+                  <span>Critical Path</span>
+                  <span className="gantt-cp-count">
+                    {criticalPath.hasCycle
+                      ? 'Cycle'
+                      : `(${criticalPath.criticalTaskIds.length})`}
+                  </span>
+                </button>
+                {/* Always mounted so toggling never reflows the toolbar. */}
+                <span
+                  className={`gantt-cp-meta ${
+                    criticalPathActive && criticalPath.projectFinishDate
+                      ? 'is-visible'
+                      : ''
+                  }`}
+                  data-chrome="meta"
+                  aria-hidden={
+                    criticalPathActive && criticalPath.projectFinishDate
+                      ? undefined
+                      : true
+                  }
+                >
+                  {criticalPath.projectFinishDate
+                    ? `${criticalPath.projectDurationDays}d span · Finish ${criticalPath.projectFinishDate}`
+                    : null}
+                </span>
+              </div>
+
+              <div className="gantt-analysis-group gantt-baseline-controls">
+                <select
+                  aria-label="Active baseline"
+                  className="gantt-baseline-select"
+                  value={activeBaseline?.id ?? ''}
+                  onChange={event => selectActiveBaseline(event.target.value)}
+                >
+                  <option value="">Baseline: Off</option>
+                  {baselines.map(baseline => (
+                    <option key={baseline.id} value={baseline.id}>
+                      {baseline.name}
+                    </option>
+                  ))}
+                </select>
+                {baselineDraftMode === 'none' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="gantt-toolbar-btn"
+                      onClick={openSaveBaseline}
+                      disabled={document.tasks.length === 0}
+                    >
+                      Save Baseline
+                    </button>
+                    {activeBaseline ? (
+                      <>
+                        <button
+                          type="button"
+                          className="gantt-toolbar-btn"
+                          onClick={openRenameBaseline}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          className="gantt-toolbar-btn gantt-toolbar-btn-danger"
+                          onClick={removeActiveBaseline}
+                        >
+                          Delete
+                        </button>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  <form
+                    className="gantt-baseline-form"
+                    onSubmit={event => {
+                      event.preventDefault()
+                      commitBaselineDraft()
+                    }}
+                  >
+                    <input
+                      ref={baselineInputRef}
+                      type="text"
+                      aria-label={
+                        baselineDraftMode === 'save'
+                          ? 'Baseline name'
+                          : 'Rename baseline'
+                      }
+                      className="gantt-baseline-input"
+                      placeholder="e.g. Board Approved v1"
+                      value={baselineNameInput}
+                      onChange={event =>
+                        setBaselineNameInput(event.target.value)
+                      }
+                      onKeyDown={event => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault()
+                          cancelBaselineDraft()
+                        }
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="gantt-toolbar-btn gantt-toolbar-btn-primary"
+                    >
+                      {baselineDraftMode === 'save' ? 'Save' : 'Update'}
+                    </button>
+                    <button
+                      type="button"
+                      className="gantt-toolbar-btn"
+                      onClick={cancelBaselineDraft}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+
+            {criticalPath.hasCycle && criticalPath.cycle ? (
+              <div
+                className="gantt-cycle-banner"
+                role="alert"
+                aria-label="Dependency cycle warning"
+              >
+                <div className="gantt-cycle-banner-copy">
+                  <strong>Dependency cycle blocks Critical Path:</strong>
+                  <span>
+                    {criticalPath.cycle
+                      .map(id => criticalPath.byId.get(id)?.name ?? id)
+                      .join(' → ')}
+                  </span>
+                </div>
+                <div className="gantt-cycle-banner-actions">
+                  {criticalPath.cycleEdges[0]
+                    ? (() => {
+                        const edge = criticalPath.cycleEdges[0]!
+                        const sourceName =
+                          criticalPath.byId.get(edge.sourceId)?.name ??
+                          edge.sourceId
+                        const targetName =
+                          criticalPath.byId.get(edge.targetId)?.name ??
+                          edge.targetId
+                        const label = `Remove link ${sourceName} → ${targetName}`
+                        return (
+                          <button
+                            type="button"
+                            className="gantt-banner-btn gantt-banner-btn-fix"
+                            title={label}
+                            onClick={() =>
+                              breakCycleEdge(edge.sourceId, edge.targetId)
+                            }
+                          >
+                            <span className="gantt-btn-label">{label}</span>
+                          </button>
+                        )
+                      })()
+                    : null}
+                  {criticalPath.cycleTaskIds.map(taskId => {
+                    const label = `Jump to ${
+                      criticalPath.byId.get(taskId)?.name ?? taskId
+                    }`
+                    return (
+                      <button
+                        key={taskId}
+                        type="button"
+                        className="gantt-banner-btn"
+                        title={label}
+                        onClick={() => jumpToTask(taskId)}
+                      >
+                        <span className="gantt-btn-label">{label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {baselineComparison && activeBaseline ? (
+              <div
+                className="gantt-baseline-summary"
+                aria-label="Baseline variance summary"
+              >
+                <div className="gantt-baseline-summary-stats">
+                  <span className="gantt-baseline-summary-name">
+                    <i
+                      className="gantt-baseline-legend-swatch"
+                      aria-hidden="true"
+                    />
+                    <strong>{activeBaseline.name}</strong>
+                  </span>
+                  <span
+                    className={`gantt-variance-chip ${
+                      baselineComparison.slippedCount > 0
+                        ? 'is-slipped'
+                        : 'is-on-baseline'
+                    }`}
+                  >
+                    {baselineComparison.slippedCount} slipped
+                  </span>
+                  {baselineComparison.maxSlipDays > 0 ? (
+                    <span className="gantt-variance-chip is-slipped">
+                      Max slip: +{baselineComparison.maxSlipDays}d
+                    </span>
+                  ) : null}
+                  {baselineComparison.aheadCount > 0 ? (
+                    <span className="gantt-variance-chip is-ahead">
+                      {baselineComparison.aheadCount} ahead
+                    </span>
+                  ) : null}
+                  {baselineComparison.addedCount > 0 ? (
+                    <span className="gantt-variance-chip is-added">
+                      {baselineComparison.addedCount} added
+                    </span>
+                  ) : null}
+                  {baselineComparison.projectFinishDeltaDays !== null ? (
+                    <span
+                      className={`gantt-variance-chip ${
+                        baselineComparison.projectFinishDeltaDays > 0
+                          ? 'is-slipped'
+                          : baselineComparison.projectFinishDeltaDays < 0
+                          ? 'is-ahead'
+                          : 'is-on-baseline'
+                      }`}
+                    >
+                      Finish:{' '}
+                      {baselineComparison.projectFinishDeltaDays > 0
+                        ? `+${baselineComparison.projectFinishDeltaDays}d vs baseline`
+                        : baselineComparison.projectFinishDeltaDays < 0
+                        ? `${baselineComparison.projectFinishDeltaDays}d vs baseline`
+                        : 'On baseline'}
+                    </span>
+                  ) : null}
+                </div>
+                {baselineComparison.worstSlipTaskId ? (
+                  <button
+                    type="button"
+                    className="gantt-banner-btn gantt-jump-slip-btn"
+                    title={`Jump to worst slip: ${baselineComparison.worstSlipTaskName} +${baselineComparison.maxSlipDays}d`}
+                    onClick={() =>
+                      jumpToTask(baselineComparison.worstSlipTaskId!)
+                    }
+                  >
+                    <span className="gantt-btn-label">
+                      Jump to worst slip ({baselineComparison.worstSlipTaskName}{' '}
+                      +{baselineComparison.maxSlipDays}d)
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div
+            className={`gantt-project-timeline ${
+              criticalPathActive ? 'is-critical-path-active' : ''
+            } ${activeBaseline ? 'has-active-baseline' : ''}`}
+          >
             <div
               className="gantt-timeline-label-head"
               style={{ width: timeline.labelWidth }}
@@ -1653,11 +2243,49 @@ export function GanttWorkspace({
                       >
                         <path d="M 0.5 0.5 L 6 3.5 L 0.5 6.5 z" />
                       </marker>
+                      <marker
+                        id="gantt-arrow-critical"
+                        viewBox="0 0 8 8"
+                        refX="6.5"
+                        refY="4"
+                        markerWidth="8"
+                        markerHeight="8"
+                        markerUnits="userSpaceOnUse"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0.5 0.5 L 7 4 L 0.5 7.5 z" />
+                      </marker>
+                      <marker
+                        id="gantt-arrow-selected"
+                        viewBox="0 0 8 8"
+                        refX="6.5"
+                        refY="4"
+                        markerWidth="8"
+                        markerHeight="8"
+                        markerUnits="userSpaceOnUse"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0.5 0.5 L 7 4 L 0.5 7.5 z" />
+                      </marker>
+                      <marker
+                        id="gantt-arrow-dim"
+                        viewBox="0 0 7 7"
+                        refX="6"
+                        refY="3.5"
+                        markerWidth="7"
+                        markerHeight="7"
+                        markerUnits="userSpaceOnUse"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0.5 0.5 L 6 3.5 L 0.5 6.5 z" />
+                      </marker>
                     </defs>
                     {dependencyLines.map(line => {
                       const selected = line.key === selectedDependencyKey
+                      const dimmed =
+                        criticalPathActive && !line.isCritical && !selected
                       return (
-                        <g key={line.key}>
+                        <g key={line.key} data-edge-key={line.key}>
                           <polyline
                             className="gantt-dependency-hit"
                             points={line.points}
@@ -1670,8 +2298,13 @@ export function GanttWorkspace({
                             }}
                           />
                           <polyline
+                            data-critical-edge={
+                              line.isCritical ? 'true' : undefined
+                            }
                             className={`gantt-dependency-line ${
                               selected ? 'is-selected' : ''
+                            } ${line.isCritical ? 'is-critical' : ''} ${
+                              dimmed ? 'is-dimmed' : ''
                             }`}
                             points={line.points}
                           />
@@ -1692,40 +2325,130 @@ export function GanttWorkspace({
                     ) : null}
                   </svg>
                 ) : null}
+                {activeBaseline && baselineComparison
+                  ? filteredTasks.map((task, index) => {
+                      const variance = baselineComparison.byTaskId.get(task.id)
+                      if (!variance?.snapshot) return null
+                      const snap = variance.snapshot
+                      const ghostStartOffset = Math.max(
+                        0,
+                        diffDays(timeline.start, parseDate(snap.start)),
+                      )
+                      const ghostDuration = inclusiveDurationDays(
+                        snap.start,
+                        snap.end,
+                      )
+                      // A milestone ghost is a small diamond centred under
+                      // where the 26px live diamond's centre would sit.
+                      const ghostLeft = snap.milestone
+                        ? ghostStartOffset * timeline.scale +
+                          13 -
+                          timeline.ghostHeight / 2
+                        : ghostStartOffset * timeline.scale
+                      const ghostWidth = snap.milestone
+                        ? timeline.ghostHeight
+                        : Math.max(ghostDuration * timeline.scale, 12)
+                      const ghostTop =
+                        index * timeline.rowHeight + timeline.ghostTopOffset
+                      return (
+                        <div
+                          key={`baseline-ghost-${task.id}`}
+                          className={`gantt-baseline-ghost is-${variance.status} ${
+                            snap.milestone ? 'is-milestone-ghost' : ''
+                          }`}
+                          data-baseline-task-id={task.id}
+                          data-variance-status={variance.status}
+                          style={{
+                            left: ghostLeft,
+                            top: ghostTop,
+                            width: ghostWidth,
+                            height: timeline.ghostHeight,
+                          }}
+                          title={`${activeBaseline.name}: ${snap.start} to ${snap.end} (${variance.label})`}
+                          aria-label={`Baseline ${activeBaseline.name} for ${task.name}: ${snap.start} to ${snap.end} (${variance.label})`}
+                        />
+                      )
+                    })
+                  : null}
                 {filteredTasks.map((task, index) => {
                   const startOffset = Math.max(
                     0,
                     diffDays(timeline.start, parseDate(task.start)),
                   )
-                  const duration = Math.max(
-                    1,
-                    diffDays(parseDate(task.start), parseDate(task.end)) + 1,
-                  )
+                  const duration = inclusiveDurationDays(task.start, task.end)
                   const left = startOffset * timeline.scale
                   const width = Math.max(duration * timeline.scale, 16)
-                  const top = index * timeline.rowHeight + 7
+                  const top = index * timeline.rowHeight + timeline.barTopOffset
                   const color = phaseColor(taskPhase(task))
                   const edgeColor = phaseColor(taskPhase(task), 'edge')
                   const selected = task.id === selectedTaskId
+                  const metrics = criticalPath.tasks.get(task.id)
+                  const isCritical =
+                    criticalPathActive &&
+                    criticalPath.criticalTaskIdSet.has(task.id)
+                  const isNonCritical = criticalPathActive && !isCritical
+                  const isCyclic =
+                    criticalPath.hasCycle &&
+                    criticalPath.cycleTaskIds.includes(task.id)
+                  const variance = baselineComparison?.byTaskId.get(task.id)
+                  const tooltipParts = [
+                    `${task.name} (${task.start} to ${task.end}, ${duration}d)`,
+                  ]
+                  if (!criticalPath.hasCycle && metrics) {
+                    tooltipParts.push(
+                      metrics.isCritical
+                        ? 'Critical path · 0d slack'
+                        : `Slack: +${metrics.totalSlack}d`,
+                    )
+                  }
+                  if (variance && activeBaseline) {
+                    tooltipParts.push(
+                      variance.snapshot
+                        ? `${activeBaseline.name}: ${variance.snapshot.start} to ${variance.snapshot.end} (${variance.label})`
+                        : `${activeBaseline.name}: ${variance.label}`,
+                    )
+                  }
+                  const barWidth = task.milestone ? 26 : width
+                  const varianceTag =
+                    variance &&
+                    (variance.status === 'slipped' ||
+                      variance.status === 'ahead')
+                      ? variance.endDeltaDays > 0
+                        ? `+${variance.endDeltaDays}d`
+                        : `${variance.endDeltaDays}d`
+                      : null
                   return (
+                    <Fragment key={task.id}>
                     <div
-                      key={task.id}
                       role="button"
                       tabIndex={0}
                       data-task-id={task.id}
+                      data-critical={isCritical ? 'true' : undefined}
+                      data-slack={
+                        metrics ? String(metrics.totalSlack) : undefined
+                      }
+                      data-variance-status={variance?.status}
                       {...taskRefs(task)}
                       aria-label={`${task.name} (${task.start} to ${task.end})`}
                       className={`gantt-task-bar ${
                         selected ? 'is-selected' : ''
                       } ${
                         task.id === linkTargetTaskId ? 'is-link-target' : ''
-                      } ${task.milestone ? 'is-milestone' : ''}`}
+                      } ${task.milestone ? 'is-milestone' : ''} ${
+                        isCritical ? 'is-critical' : ''
+                      } ${isNonCritical ? 'is-non-critical' : ''} ${
+                        isCyclic ? 'is-cyclic' : ''
+                      } ${
+                        variance && variance.status !== 'on-baseline'
+                          ? `has-variance-${variance.status}`
+                          : ''
+                      }`}
                       style={
                         {
                           left,
                           top,
-                          width: task.milestone ? 26 : width,
-                          height: timeline.rowHeight - 14,
+                          width: barWidth,
+                          height: timeline.barHeight,
                           '--task-color': color,
                           '--task-edge': edgeColor,
                         } as TimelineStyle
@@ -1768,7 +2491,7 @@ export function GanttWorkspace({
                         setSelectedTaskId(task.id)
                         setProgressTaskId(task.id)
                       }}
-                      title={`${task.name} (${task.start} to ${task.end})`}
+                      title={tooltipParts.join(' · ')}
                     >
                       {!task.milestone ? (
                         <span
@@ -1865,7 +2588,29 @@ export function GanttWorkspace({
                           aria-hidden="true"
                         />
                       ) : null}
+                      {!task.milestone && varianceTag ? (
+                        <span
+                          className={`gantt-bar-variance-tag is-${variance!.status}`}
+                          aria-hidden="true"
+                        >
+                          {varianceTag}
+                        </span>
+                      ) : null}
                     </div>
+                    {/* The milestone diamond is rotated; its flag sits beside it, upright. */}
+                    {task.milestone && varianceTag ? (
+                      <span
+                        className={`gantt-bar-variance-tag is-${variance!.status} is-beside-milestone`}
+                        aria-hidden="true"
+                        style={{
+                          left: left + barWidth + 8,
+                          top: top + timeline.barHeight / 2,
+                        }}
+                      >
+                        {varianceTag}
+                      </span>
+                    ) : null}
+                    </Fragment>
                   )
                 })}
               </div>
@@ -1875,7 +2620,18 @@ export function GanttWorkspace({
               className="gantt-task-labels"
               onWheel={handleTaskLabelsWheel}
             >
-              {filteredTasks.map(task => (
+              {filteredTasks.map(task => {
+                const labelMetrics = criticalPath.tasks.get(task.id)
+                const labelIsCritical =
+                  criticalPathActive &&
+                  criticalPath.criticalTaskIdSet.has(task.id)
+                const labelIsNonCritical =
+                  criticalPathActive && !labelIsCritical
+                const labelIsCyclic =
+                  criticalPath.hasCycle &&
+                  criticalPath.cycleTaskIds.includes(task.id)
+                const labelVariance = baselineComparison?.byTaskId.get(task.id)
+                return (
                 <div
                   key={task.id}
                   role="button"
@@ -1883,7 +2639,9 @@ export function GanttWorkspace({
                   {...taskRefs(task)}
                   className={`gantt-task-label ${
                     task.id === selectedTaskId ? 'is-selected' : ''
-                  }`}
+                  } ${labelIsCritical ? 'is-critical' : ''} ${
+                    labelIsNonCritical ? 'is-non-critical' : ''
+                  } ${labelIsCyclic ? 'is-cyclic' : ''}`}
                   style={{ height: timeline.rowHeight }}
                   onClick={() => {
                     setSelectedDependencyKey(null)
@@ -2058,27 +2816,53 @@ export function GanttWorkspace({
                       ) : null}
                     </div>
                   ) : (
-                    <span>
-                      {taskPhase(task)}
-                      {showOwners && task.owner ? ` · ${task.owner}` : ''}
+                    <span className="gantt-task-label-meta">
+                      <span className="gantt-task-label-meta-text">
+                        {taskPhase(task)}
+                        {showOwners && task.owner ? ` · ${task.owner}` : ''}
+                      </span>
+                      {criticalPathActive && labelMetrics ? (
+                        <em
+                          className={`gantt-badge ${
+                            labelMetrics.isCritical
+                              ? 'gantt-badge-critical'
+                              : 'gantt-badge-slack'
+                          }`}
+                        >
+                          {labelMetrics.isCritical
+                            ? '0d slack'
+                            : `+${labelMetrics.totalSlack}d slack`}
+                        </em>
+                      ) : null}
+                      {labelVariance ? (
+                        <em
+                          className={`gantt-badge gantt-badge-variance is-${labelVariance.status}`}
+                        >
+                          {labelVariance.status === 'added'
+                            ? 'Added'
+                            : labelVariance.label}
+                        </em>
+                      ) : null}
                     </span>
                   )}
                 </div>
-              ))}
+                )
+              })}
             </div>
+            {/* Inside the timeline so the toolbar and agent bar above stay clickable. */}
+            {!filteredTasks.length ? (
+              <div className="gantt-empty">
+                <strong>
+                  {document.tasks.length ? 'No matching tasks' : 'No tasks yet'}
+                </strong>
+                <span>
+                  {document.tasks.length
+                    ? 'Clear the search or phase filter to see the plan.'
+                    : 'Add a task, double-click the chart, or ask the agent.'}
+                </span>
+              </div>
+            ) : null}
           </div>
-          {!filteredTasks.length ? (
-            <div className="gantt-empty">
-              <strong>
-                {document.tasks.length ? 'No matching tasks' : 'No tasks yet'}
-              </strong>
-              <span>
-                {document.tasks.length
-                  ? 'Clear the search or phase filter to see the plan.'
-                  : 'Add a task, double-click the chart, or ask the agent.'}
-              </span>
-            </div>
-          ) : null}
         </div>
       </section>
     </main>
