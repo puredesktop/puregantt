@@ -48,13 +48,23 @@ function setNativeInputValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-function setNativeSelectValue(select: HTMLSelectElement, value: string): void {
-  const setter = Object.getOwnPropertyDescriptor(
-    window.HTMLSelectElement.prototype,
-    'value',
-  )?.set
-  setter?.call(select, value)
-  select.dispatchEvent(new Event('change', { bubbles: true }))
+/** Opens the app-bar menu whose trigger's accessible name starts with `name`. */
+async function openMenu(container: HTMLElement, name: string): Promise<void> {
+  const trigger = [
+    ...container.querySelectorAll<HTMLButtonElement>('.gantt-menu-trigger'),
+  ].find(button => button.getAttribute('aria-label')?.startsWith(name))
+  if (!trigger) throw new Error(`No menu trigger named ${name}`)
+  if (trigger.getAttribute('aria-expanded') !== 'true') {
+    await act(async () => trigger.click())
+  }
+}
+
+function menuItem(container: HTMLElement, id: string): HTMLButtonElement {
+  const item = container.querySelector<HTMLButtonElement>(
+    `[data-menu-item="${id}"]`,
+  )
+  if (!item) throw new Error(`No menu item ${id}`)
+  return item
 }
 
 describe('GanttWorkspace Phase 11 First Cut UI', () => {
@@ -79,14 +89,21 @@ describe('GanttWorkspace Phase 11 First Cut UI', () => {
     }
     await act(async () => root.render(<StatefulWorkspace initial={initial} />))
 
-    const toggle = container.querySelector<HTMLButtonElement>('.gantt-cp-toggle')!
-    expect(toggle).toBeTruthy()
+    await openMenu(container, 'More actions')
+    const toggle = menuItem(container, 'critical-path')
+    expect(toggle.getAttribute('role')).toBe('menuitemcheckbox')
     expect(toggle.textContent).toContain('Critical Path')
     expect(toggle.textContent).toContain('(4)')
-    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
 
     await act(async () => toggle.click())
-    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(menuItem(container, 'critical-path').getAttribute('aria-checked')).toBe(
+      'true',
+    )
+    // The span and finish read quietly in the bar while the highlight is on.
+    const cpMeta = container.querySelector('.gantt-appbar .gantt-cp-meta')
+    expect(cpMeta?.textContent).toContain('d span')
+    expect(cpMeta?.textContent).toContain('Finish')
 
     const criticalBars = [
       ...container.querySelectorAll<HTMLElement>('.gantt-task-bar.is-critical'),
@@ -133,8 +150,8 @@ describe('GanttWorkspace Phase 11 First Cut UI', () => {
 
     // Cycle is resolved and CPM count updates immediately
     expect(container.querySelector('.gantt-cycle-banner')).toBeNull()
-    const toggle = container.querySelector<HTMLButtonElement>('.gantt-cp-toggle')!
-    expect(toggle.textContent).toContain('(2)')
+    await openMenu(container, 'More actions')
+    expect(menuItem(container, 'critical-path').textContent).toContain('(2)')
   })
 
   it('saves, selects, renames, and deletes named baselines and renders ghost bars + variance summary', async () => {
@@ -144,11 +161,9 @@ describe('GanttWorkspace Phase 11 First Cut UI', () => {
     }
     await act(async () => root.render(<StatefulWorkspace initial={initial} />))
 
-    // Save a named baseline via toolbar UI
-    const saveBtn = [...container.querySelectorAll('button')].find(
-      b => b.textContent?.trim() === 'Save Baseline',
-    )!
-    await act(async () => saveBtn.click())
+    // Save a named baseline from the one Baseline menu
+    await openMenu(container, 'Baseline')
+    await act(async () => menuItem(container, 'baseline-save').click())
 
     const nameInput = container.querySelector<HTMLInputElement>(
       '.gantt-baseline-input',
@@ -174,10 +189,8 @@ describe('GanttWorkspace Phase 11 First Cut UI', () => {
     )
 
     // Rename baseline
-    const renameBtn = [...container.querySelectorAll('button')].find(
-      b => b.textContent?.trim() === 'Rename',
-    )!
-    await act(async () => renameBtn.click())
+    await openMenu(container, 'Baseline')
+    await act(async () => menuItem(container, 'baseline-rename').click())
     const renameInput = container.querySelector<HTMLInputElement>(
       '.gantt-baseline-input',
     )!
@@ -192,30 +205,25 @@ describe('GanttWorkspace Phase 11 First Cut UI', () => {
       'Q3 Kickoff',
     )
 
-    // Toggle baseline Off via selector
-    const select = container.querySelector<HTMLSelectElement>(
-      '.gantt-baseline-select',
-    )!
-    await act(async () => {
-      setNativeSelectValue(select, '')
-    })
+    // Toggle baseline Off from the menu (radio choices keep the menu open)
+    await openMenu(container, 'Baseline')
+    await act(async () => menuItem(container, 'baseline-off').click())
     expect(container.querySelectorAll('.gantt-baseline-ghost')).toHaveLength(0)
 
     // Re-select and delete
-    const firstOptionVal = select.options[1]!.value
-    await act(async () => {
-      setNativeSelectValue(select, firstOptionVal)
-    })
+    const kickoff = [
+      ...container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
+    ].find(item => item.textContent?.includes('Q3 Kickoff'))!
+    expect(kickoff).toBeTruthy()
+    await act(async () => kickoff.click())
     expect(container.querySelectorAll('.gantt-baseline-ghost')).toHaveLength(5)
 
-    const deleteBtn = [
-      ...container.querySelectorAll<HTMLButtonElement>(
-        '.gantt-analysis-toolbar button',
-      ),
-    ].find(b => b.textContent?.trim() === 'Delete')!
-    await act(async () => deleteBtn.click())
-    expect(select.options).toHaveLength(1)
+    await openMenu(container, 'Baseline')
+    await act(async () => menuItem(container, 'baseline-delete').click())
     expect(container.querySelectorAll('.gantt-baseline-ghost')).toHaveLength(0)
+    await openMenu(container, 'Baseline')
+    // Only "Off" is left to compare against.
+    expect(container.querySelectorAll('[role="menuitemradio"]')).toHaveLength(1)
   })
 
   it('displays slippage variance tags and 1-click Jump to worst slip', async () => {
@@ -279,15 +287,13 @@ describe('GanttWorkspace Phase 11 First Cut UI', () => {
     const label = container.querySelector<HTMLElement>('.gantt-task-label')!
     await act(async () => label.click())
     const deleteTaskBtn = container.querySelector<HTMLButtonElement>(
-      '.gantt-button-danger',
+      '.gantt-label-delete',
     )!
     await act(async () => deleteTaskBtn.click())
     expect(container.querySelectorAll('.gantt-task-bar')).toHaveLength(0)
 
     // Add a replacement task — must NOT inherit task-1's baseline ghost bar
-    const addBtn = container.querySelector<HTMLButtonElement>(
-      '.gantt-button-primary',
-    )!
+    const addBtn = container.querySelector<HTMLButtonElement>('.gantt-new-task')!
     await act(async () => addBtn.click())
 
     const newBar = container.querySelector<HTMLElement>('.gantt-task-bar')!

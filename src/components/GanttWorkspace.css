@@ -512,21 +512,13 @@ body {
   padding: 10px 12px 12px;
 }
 
-.gantt-status {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: auto;
-  border-top: 1px solid var(--gantt-border);
-  padding-top: 8px;
-  white-space: normal;
-}
-
+/* The timeline fills the space right under the app bar: no inset band, no
+   second card edge (the sidebar's hairline already separates them). */
 .gantt-canvas {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 24px;
+  padding: 0;
   background: var(--gantt-bg);
 }
 
@@ -536,73 +528,350 @@ body {
   flex-direction: column;
   min-width: 0;
   height: 100%;
-  border-radius: 3px;
+  border: 0;
+  border-radius: 0;
   overflow: hidden;
   background: var(--n-sheet, var(--glass-panel));
-  border: 1px solid var(--n-line, var(--glass-line));
 }
 
-.gantt-chart-head {
-  align-items: center;
+/* ── The one app bar ───────────────────────────────────────────────────────
+   One 44px row, never wrapping: (title) · quiet status · View ▾ · Baseline ▾ ·
+   one filled "New task" · ⋯. In the shell it lives in the app header's row
+   (.gantt-header-tools); held in a page or standalone it is the panel's own
+   top bar. Controls are quiet; only "New task" is filled. */
+.gantt-header-tools {
   display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 58px;
-  border-bottom: 1px solid var(--gantt-border);
-  padding: 12px 16px;
-}
-
-.gantt-chart-head strong,
-.gantt-chart-head span {
-  display: block;
-}
-
-.gantt-chart-head strong {
-  font-size: var(--pure-type-heading-size);
-  font-weight: 600;
-}
-
-.gantt-agent-bar {
-  align-items: center;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  border-bottom: 1px solid var(--pure-chrome-line);
-  background: var(--pure-chrome-bar);
-  padding: 4px var(--pure-chrome-inset);
-}
-
-.gantt-agent-bar span {
-  color: var(--gantt-muted);
+  flex: 1 1 auto;
+  justify-content: flex-end;
   min-width: 0;
 }
 
-.gantt-agent-bar button {
+.gantt-appbar {
+  display: flex;
   flex: none;
-  height: var(--pure-chrome-control-height);
-  border: 1px solid var(--n-btn-line, var(--pure-chrome-line));
-  border-bottom-color: var(--n-btn-foot, var(--pure-chrome-line));
-  border-radius: 3px;
-  background: var(--n-sheet, var(--pure-chrome-surface));
-  box-shadow: 0 1px 1px rgb(0 0 0 / 0.08);
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 44px;
+  min-width: 0;
+  border-bottom: 1px solid var(--pure-chrome-line);
+  background: var(--pure-chrome-bar, transparent);
+  color: var(--gantt-text);
+  font-family: var(--platform-typography-font-family);
+  font-size: 13px;
+  padding: 0 8px 0 var(--pure-chrome-inset, 12px);
+}
+
+.gantt-appbar.is-in-header {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  border-bottom: 0;
+  background: transparent;
+  padding: 0;
+}
+
+/* The title takes the free room on the left; status sits quietly beside it. */
+.gantt-appbar .gantt-chart-title-input {
+  flex: 1 1 160px;
+  min-width: 80px;
+  max-width: 420px;
+  margin-right: auto;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.gantt-appbar-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--gantt-muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gantt-appbar .gantt-chart-title-input + .gantt-appbar-status {
+  margin-right: 4px;
+}
+
+.gantt-appbar-status:first-child {
+  margin-right: auto;
+}
+
+.gantt-appbar-status.is-error {
+  color: var(--gantt-danger);
+}
+
+.gantt-appbar-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
+.gantt-appbar .gantt-cp-meta {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gantt-glyph {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.gantt-glyph-chevron {
+  width: 12px;
+  height: 12px;
+  opacity: 0.7;
+}
+
+.gantt-glyph-plus {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.8;
+}
+
+.gantt-glyph-check {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.8;
+}
+
+.gantt-glyph-more {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Quiet trigger: no fill until hovered or open. */
+.gantt-menu {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+.gantt-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: var(--pure-chrome-control-height, 28px);
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: transparent;
   color: var(--gantt-text);
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 0 12px;
+  font-family: var(--platform-typography-font-family);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 0 8px;
+  white-space: nowrap;
 }
 
-.gantt-agent-bar button:hover {
-  border-color: var(--n-btn-foot, var(--pure-chrome-line));
+.gantt-menu-trigger.is-icon-only {
+  justify-content: center;
+  width: var(--pure-chrome-control-height, 28px);
+  padding: 0;
+  color: var(--gantt-muted);
+}
+
+.gantt-menu-trigger:hover:not(:disabled),
+.gantt-menu-trigger.is-open {
   background: var(--n-hover, var(--pure-chrome-hover));
+  color: var(--gantt-text);
+}
+
+.gantt-menu-trigger:focus-visible {
+  outline: 2px solid var(--gantt-accent);
+  outline-offset: 1px;
+}
+
+.gantt-menu-trigger:disabled {
+  color: var(--gantt-muted);
+  cursor: default;
+}
+
+/* An active baseline is said by a small ghost swatch, not by colour on the label. */
+.gantt-baseline-menu.is-active .gantt-menu-trigger::before {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 12px;
+  height: 6px;
+  border: 1px dashed var(--gantt-ghost-stroke);
+  background: var(--gantt-ghost-fill);
+  content: '';
+}
+
+.gantt-menu-panel {
+  position: fixed;
+  z-index: 1200;
+  display: grid;
+  gap: 1px;
+  box-sizing: border-box;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 8px));
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  border: 1px solid var(--pure-chrome-line);
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: var(--n-sheet, var(--pure-chrome-surface));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14), 0 1px 3px rgb(0 0 0 / 0.08);
+  color: var(--gantt-text);
+  font-family: var(--platform-typography-font-family);
+  padding: 4px;
+}
+
+.gantt-menu-label {
+  color: var(--gantt-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: var(--pure-chrome-label-tracking, 0.04em);
+  padding: 6px 8px 2px;
+  text-transform: uppercase;
+}
+
+.gantt-menu-divider {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--pure-chrome-line);
+}
+
+.gantt-menu-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: transparent;
+  color: var(--gantt-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 0 10px 0 6px;
+  text-align: left;
+}
+
+.gantt-menu-item:hover:not([aria-disabled='true']),
+.gantt-menu-item:focus-visible {
+  background: var(--n-hover, var(--pure-chrome-hover));
+  outline: none;
+}
+
+.gantt-menu-item[aria-disabled='true'] {
+  color: var(--gantt-muted);
+  cursor: default;
+}
+
+.gantt-menu-item.is-danger:not([aria-disabled='true']) {
+  color: var(--gantt-danger);
+}
+
+.gantt-menu-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--gantt-accent);
+}
+
+.gantt-menu-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one filled primary. */
+.gantt-new-task {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: var(--pure-chrome-control-height, 28px);
+  border: 1px solid var(--p-text, var(--gantt-accent));
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: var(--p-text, var(--gantt-accent));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 1px 2px rgb(0 0 0 / 0.2);
+  color: var(--p-on-text, var(--gantt-on-accent));
+  cursor: pointer;
+  font: inherit;
+  font-family: var(--platform-typography-font-family);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 10px 0 8px;
+  white-space: nowrap;
+}
+
+.gantt-new-task:hover {
+  border-color: var(--p-deep, var(--gantt-accent));
+  background: var(--p-deep, var(--gantt-accent));
+}
+
+.gantt-new-task:focus-visible {
+  outline: 2px solid var(--gantt-accent);
+  outline-offset: 2px;
+}
+
+/* The baseline name form takes the menu's place in the bar, one row high. */
+.gantt-appbar .gantt-baseline-form {
+  flex-wrap: nowrap;
+}
+
+.gantt-appbar .gantt-baseline-input {
+  width: 160px;
+}
+
+/* Critical path entry in ⋯: the dot and count from the old toggle. */
+.gantt-cp-item .gantt-cp-count {
+  min-width: 0;
+}
+
+.gantt-cp-item.is-checked .gantt-cp-count,
+.gantt-cp-item.has-cycle .gantt-cp-count {
+  color: var(--gantt-critical);
+}
+
+.gantt-cp-item.has-cycle .gantt-cp-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--gantt-critical);
+}
+
+.gantt-inspector-delete {
+  justify-self: start;
+  margin-top: 4px;
 }
 
 .gantt-legend {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px 12px;
+  justify-content: flex-start;
+  gap: 6px 12px;
 }
 
 .gantt-legend span {
@@ -1291,23 +1560,9 @@ body {
   padding-left: 0;
 }
 
-.gantt-compact-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-areas:
-    'view-label view-label'
-    'view zoom'
-    'find-label find-label'
-    'find find'
-    'phase phase';
+.gantt-filter-group {
   row-gap: 6px;
 }
-
-.gantt-compact-grid label[for='view-select'] { grid-area: view-label; }
-.gantt-compact-grid #view-select { grid-area: view; }
-.gantt-compact-grid select[aria-label='Zoom'] { grid-area: zoom; }
-.gantt-compact-grid label[for='task-search'] { grid-area: find-label; margin-top: 6px; }
-.gantt-compact-grid #task-search { grid-area: find; }
-.gantt-compact-grid .gantt-phase-filter-row { grid-area: phase; }
 
 .gantt-sidebar button {
   height: var(--pure-chrome-field-height);
@@ -1340,12 +1595,6 @@ body {
   border-bottom-color: var(--gantt-border);
 }
 
-/* The status line wraps rather than cutting off (the shared meta style is nowrap). */
-.gantt-sidebar .gantt-status {
-  flex-wrap: wrap;
-  white-space: normal;
-}
-
 /* ── Narrow and touch ───────────────────────────────────────────────────────
    The page never scrolls sideways: the shell's parts may shrink, and the
    timeline scrolls inside its own box (.gantt-timeline-scroll). Row heights
@@ -1354,44 +1603,33 @@ body {
   min-width: 0;
 }
 
+/* Narrow: the bar stays one row. The status text and the trigger labels give
+   way first; the title shrinks; the controls keep their place. */
 @media (max-width: 768px) {
-  .gantt-canvas {
-    padding: 8px;
+  .gantt-appbar {
+    gap: 4px;
+    padding: 0 4px 0 12px;
   }
 
-  /* The title and the legend wrap rather than pushing the panel wider. */
-  .gantt-chart-head {
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    min-height: 0;
-    padding: 10px 12px;
-  }
-
-  .gantt-chart-head > div:first-child {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
-
-  .gantt-legend {
-    justify-content: flex-start;
-  }
-
-  .gantt-agent-bar {
-    flex-wrap: wrap;
-    gap: 6px 12px;
-    padding: 6px 12px;
+  .gantt-appbar-status,
+  .gantt-appbar .gantt-cp-meta {
+    display: none;
   }
 }
 
 @media (max-width: 480px) {
-  .gantt-canvas {
-    padding: 0;
+  /* "New task" becomes its plus; its tooltip and name still say what it does. */
+  .gantt-new-task > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
-  .gantt-chart-panel {
-    border-right: 0;
-    border-left: 0;
-    border-radius: 0;
+  .gantt-new-task {
+    padding: 0 8px;
   }
 
   .gantt-two-column {
@@ -1405,7 +1643,9 @@ body {
    geometry (it is computed in GanttWorkspace.tsx). */
 @media (pointer: coarse), (max-width: 768px) {
   .gantt-sidebar button,
-  .gantt-agent-bar button,
+  .gantt-menu-trigger,
+  .gantt-new-task,
+  .gantt-menu-item,
   .gantt-control-group select,
   .gantt-control-group input:not([type='checkbox']):not([type='range']),
   .gantt-selected input:not([type='checkbox']):not([type='range']) {
@@ -1429,6 +1669,10 @@ body {
   .gantt-selected-details summary {
     min-height: 44px;
   }
+
+  .gantt-menu-trigger.is-icon-only {
+    min-width: 44px;
+  }
 }
 
 /* Held in a page (compact-in-room.css), the view is often under 768px on a
@@ -1436,13 +1680,19 @@ body {
    pointer keeps the 44px targets. */
 @media (pointer: fine) and (max-width: 768px) {
   [data-compact-room] .gantt-sidebar button,
-  [data-compact-room] .gantt-agent-bar button,
+  [data-compact-room] .gantt-menu-trigger,
+  [data-compact-room] .gantt-new-task,
+  [data-compact-room] .gantt-menu-item,
   [data-compact-room] .gantt-control-group select,
   [data-compact-room] .gantt-control-group input:not([type='checkbox']):not([type='range']),
   [data-compact-room] .gantt-selected input:not([type='checkbox']):not([type='range']),
   [data-compact-room] .gantt-check,
   [data-compact-room] .gantt-selected-details summary {
     min-height: 0;
+  }
+
+  [data-compact-room] .gantt-menu-trigger.is-icon-only {
+    min-width: 0;
   }
 
   [data-compact-room] .gantt-control-group input:not([type='checkbox']):not([type='range']),
@@ -1472,33 +1722,6 @@ body {
   font-family: var(--gantt-font-ui);
 }
 
-/* The toolbar row holds one control height whether the baseline group shows
-   its buttons or the name form, so the chart below never shifts. */
-.gantt-analysis-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  box-sizing: border-box;
-  min-width: 0;
-  min-height: calc(var(--pure-chrome-control-height, 28px) + 12px);
-  padding: 6px var(--pure-chrome-inset);
-}
-
-.gantt-analysis-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  min-width: 0;
-}
-
-.gantt-baseline-controls {
-  justify-content: flex-end;
-}
-
-.gantt-cp-toggle,
 .gantt-toolbar-btn,
 .gantt-banner-btn {
   display: inline-flex;
@@ -1534,23 +1757,19 @@ body {
   white-space: nowrap;
 }
 
-.gantt-cp-toggle:hover:not(:disabled),
 .gantt-toolbar-btn:hover:not(:disabled),
 .gantt-banner-btn:hover:not(:disabled) {
   border-color: var(--n-btn-foot, var(--pure-chrome-line));
   background: var(--n-hover, var(--pure-chrome-hover));
 }
 
-.gantt-cp-toggle:focus-visible,
 .gantt-toolbar-btn:focus-visible,
 .gantt-banner-btn:focus-visible,
-.gantt-baseline-select:focus-visible,
 .gantt-baseline-input:focus-visible {
   outline: 2px solid var(--gantt-accent);
   outline-offset: 2px;
 }
 
-.gantt-cp-toggle:disabled,
 .gantt-toolbar-btn:disabled {
   border-color: var(--n-fence, var(--pure-chrome-line));
   background: var(--n-panel, var(--pure-chrome-surface));
@@ -1577,31 +1796,7 @@ body {
   text-align: left;
 }
 
-/* Pressed: the whole control takes the critical colour. Border width and
-   radius are unchanged, so nothing moves. */
-.gantt-cp-toggle.is-active {
-  border-color: var(--gantt-critical);
-  background: var(--gantt-critical-soft);
-  box-shadow: none;
-  color: var(--gantt-text);
-}
-
-.gantt-cp-toggle.is-active:hover:not(:disabled) {
-  border-color: var(--gantt-critical);
-  background: color-mix(in srgb, var(--gantt-critical) 20%, transparent);
-}
-
-.gantt-cp-toggle.is-active .gantt-cp-count,
-.gantt-cp-toggle.has-cycle .gantt-cp-count {
-  color: var(--gantt-critical);
-}
-
-.gantt-cp-toggle.has-cycle .gantt-cp-dot {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--gantt-critical);
-}
-
-/* Always mounted (see GanttWorkspace.tsx); only its visibility changes. */
+/* Shown in the app bar only while Critical Path is on. */
 .gantt-cp-meta {
   color: var(--gantt-muted);
   font-size: 12px;
@@ -1615,7 +1810,6 @@ body {
   visibility: visible;
 }
 
-.gantt-baseline-select,
 .gantt-baseline-input {
   box-sizing: border-box;
   min-width: 0;
@@ -1634,12 +1828,6 @@ body {
 .gantt-baseline-input::placeholder {
   color: var(--gantt-muted);
   opacity: 1;
-}
-
-.gantt-baseline-select {
-  width: 168px;
-  max-width: 100%;
-  text-overflow: ellipsis;
 }
 
 .gantt-baseline-form {
@@ -2063,28 +2251,27 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* Narrow: zero horizontal overflow at 768 and 390. Every row wraps, every
-   free-text control shares the line, and long task names truncate inside
-   their buttons (.gantt-btn-label). */
+/* Narrow: zero horizontal overflow at 768 and 390. The analysis rows wrap;
+   the app bar stays one row, the baseline name field shrinking inside it;
+   long task names truncate inside their buttons (.gantt-btn-label). */
 @media (max-width: 768px) {
-  .gantt-analysis-toolbar,
   .gantt-cycle-banner,
   .gantt-baseline-summary {
     padding: 6px 12px;
   }
 
-  .gantt-analysis-group,
-  .gantt-baseline-controls,
-  .gantt-baseline-form {
-    flex: 1 1 100%;
-    justify-content: flex-start;
+  .gantt-appbar-slot:has(.gantt-baseline-form) {
+    flex: 1 1 auto;
   }
 
-  .gantt-baseline-select,
-  .gantt-baseline-input {
-    flex: 1 1 140px;
+  .gantt-appbar .gantt-baseline-form {
+    flex: 1 1 auto;
+    gap: 4px;
+  }
+
+  .gantt-appbar .gantt-baseline-input {
+    flex: 1 1 72px;
     width: auto;
-    max-width: 100%;
   }
 
   .gantt-cycle-banner-actions,
@@ -2107,25 +2294,20 @@ body {
 }
 
 @media (pointer: coarse), (max-width: 768px) {
-  .gantt-cp-toggle,
   .gantt-toolbar-btn,
   .gantt-banner-btn,
-  .gantt-baseline-select,
   .gantt-baseline-input {
     min-height: 44px;
   }
 
-  .gantt-baseline-select,
   .gantt-baseline-input {
     font-size: 16px;
   }
 }
 
 @media (pointer: fine) and (max-width: 768px) {
-  [data-compact-room] .gantt-cp-toggle,
   [data-compact-room] .gantt-toolbar-btn,
   [data-compact-room] .gantt-banner-btn,
-  [data-compact-room] .gantt-baseline-select,
   [data-compact-room] .gantt-baseline-input {
     min-height: 0;
     font-size: 12px;

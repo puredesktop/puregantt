@@ -115,6 +115,9 @@ function GanttDocumentApp({
   const [error, setError] = useState<string | null>(null)
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const compact = useCompactInRoom()
+  // The app header's row, where the timeline tools sit (one 44px bar). Held
+  // in a page the header is hidden, so the workspace draws its own bar.
+  const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null)
 
   // The live document. Kept current synchronously by every writer so agent
   // tool handlers, which run between renders, never build on a stale copy.
@@ -384,11 +387,14 @@ function GanttDocumentApp({
         document.title?.trim() || (lifecycle.doc.path ? fileNameFromPath(lifecycle.doc.path) : undefined)
       }
       headerActions={
-        <DocumentHeaderActions
-          lifecycle={lifecycle}
-          title={document.title || DEFAULT_GANTT_TITLE}
-          onOpenSwitcher={() => setSwitcherOpen(true)}
-        />
+        <>
+          <div ref={setToolbarHost} className="gantt-header-tools" />
+          <DocumentHeaderActions
+            lifecycle={lifecycle}
+            title={document.title || DEFAULT_GANTT_TITLE}
+            onOpenSwitcher={() => setSwitcherOpen(true)}
+          />
+        </>
       }
     >
       <GanttWorkspace
@@ -402,6 +408,7 @@ function GanttDocumentApp({
         onLoadSample={loadSample}
         viewRef={viewRef}
         compact={compact}
+        toolbarHost={compact ? null : toolbarHost}
       />
       <DocumentSwitcher
         appSlug={GANTT_APP_SLUG}
