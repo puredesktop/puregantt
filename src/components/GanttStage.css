@@ -391,6 +391,14 @@ main.gantt-shell[data-stage='studio'] .gantt-chart-panel {
   max-width: calc(100% - 48px);
 }
 
+@media (max-width: 560px) {
+  .gantt-selection-pill {
+    top: auto;
+    bottom: 62px;
+    max-width: calc(100% - 20px);
+  }
+}
+
 .gantt-pill-label {
   flex: 0 1 auto;
   min-width: 0;
