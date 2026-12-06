@@ -1104,6 +1104,111 @@ export function GanttWorkspace({
     nudgeTask(task, direction, event.shiftKey ? 'resize-end' : 'move')
   }
 
+  const buildStarterRoadmap = (): GanttDocument => {
+    const base = parseDate(todayDate())
+    const d = (offset: number): string => formatDate(addDays(base, offset))
+    return {
+      schemaVersion: 1,
+      title: 'Studio Launch Roadmap',
+      viewMode: 'Day',
+      phases: ['Discovery', 'Planning', 'Build', 'Validation', 'Marketing', 'Launch'],
+      tasks: [
+        {
+          id: 'task-1',
+          name: 'Editorial scope & architecture',
+          start: d(0),
+          end: d(4),
+          progress: 100,
+          phase: 'Discovery',
+          owner: 'Maya',
+        },
+        {
+          id: 'task-2',
+          name: 'System design & tokens',
+          start: d(4),
+          end: d(9),
+          progress: 85,
+          dependencies: 'task-1',
+          phase: 'Planning',
+          owner: 'Sora',
+        },
+        {
+          id: 'task-3',
+          name: 'Core layout & interaction build',
+          start: d(8),
+          end: d(16),
+          progress: 65,
+          dependencies: 'task-2',
+          phase: 'Build',
+          owner: 'Devon',
+        },
+        {
+          id: 'task-4',
+          name: 'Accessibility & contrast audit',
+          start: d(15),
+          end: d(18),
+          progress: 30,
+          dependencies: 'task-3',
+          phase: 'Validation',
+          owner: 'Elena',
+        },
+        {
+          id: 'task-5',
+          name: 'Release sign-off',
+          start: d(19),
+          end: d(19),
+          progress: 0,
+          dependencies: 'task-4',
+          phase: 'Validation',
+          owner: 'Maya',
+        },
+        {
+          id: 'task-6',
+          name: 'Documentation & launch kit',
+          start: d(16),
+          end: d(20),
+          progress: 40,
+          dependencies: 'task-3',
+          phase: 'Marketing',
+          owner: 'Lin',
+        },
+        {
+          id: 'task-7',
+          name: 'Final pre-flight QA',
+          start: d(20),
+          end: d(21),
+          progress: 0,
+          dependencies: 'task-5,task-6',
+          phase: 'Launch',
+          owner: 'Devon',
+        },
+        {
+          id: 'task-8',
+          name: 'Public launch',
+          start: d(22),
+          end: d(22),
+          progress: 0,
+          dependencies: 'task-7',
+          phase: 'Launch',
+          owner: 'Maya',
+          milestone: true,
+        },
+      ],
+      updatedAt: new Date().toISOString(),
+    }
+  }
+
+  const loadStarterRoadmap = (): void => {
+    setSelectedTaskId(null)
+    setProgressTaskId(null)
+    setSelectedDependencyKey(null)
+    setEditingTaskId(null)
+    setPhaseFilter('all')
+    setQuery('')
+    setNotice(null)
+    onLoadSample(buildStarterRoadmap())
+  }
+
   const loadSample = (key: string): void => {
     const sample = GANTT_SAMPLES.find(item => item.key === key)
     if (!sample) return
@@ -3303,7 +3408,7 @@ export function GanttWorkspace({
                             }
                           }}
                         />
-                      ) : (
+                      ) : !task.milestone && barWidth < 88 ? null : (
                         <span className="gantt-task-title">
                           {task.milestone ? '◆' : task.name}
                         </span>
@@ -3373,6 +3478,30 @@ export function GanttWorkspace({
                         </span>
                       ) : null}
                     </div>
+                    {/* Narrow bars place their title cleanly to the right so labels never truncate to one letter. */}
+                    {!task.milestone &&
+                    barWidth < 88 &&
+                    !(editingTaskId === task.id && editingSurface === 'bar') ? (
+                      <span
+                        className="gantt-task-outside-title"
+                        style={{
+                          left: left + barWidth + 10,
+                          top: top + timeline.barHeight / 2,
+                        }}
+                        onClick={() => {
+                          setSelectedDependencyKey(null)
+                          setSelectedTaskId(task.id)
+                          setProgressTaskId(task.id)
+                        }}
+                        onDoubleClick={event => {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          beginTaskNameEdit(task)
+                        }}
+                      >
+                        {task.name}
+                      </span>
+                    ) : null}
                     {/* The milestone diamond is rotated; its flag sits beside it, upright. */}
                     {task.milestone && varianceTag ? (
                       <span
@@ -3636,8 +3765,17 @@ export function GanttWorkspace({
                     ? 'Clear the search or phase filter to see the plan.'
                     : compact
                     ? 'Press New task, double-click the chart, or ask the agent (⌘J).'
-                    : 'Press + Task, double-click the chart, or ask the agent (⌘J).'}
+                    : 'Press + Task, double-click the chart, or load a sample roadmap.'}
                 </span>
+                {!document.tasks.length ? (
+                  <button
+                    type="button"
+                    className="gantt-empty-sample-btn"
+                    onClick={loadStarterRoadmap}
+                  >
+                    Load sample roadmap
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>
