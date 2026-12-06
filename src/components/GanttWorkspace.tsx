@@ -302,12 +302,12 @@ function scaleFor(
 ): number {
   const base =
     viewMode === 'Day'
-      ? 34
+      ? 38
       : viewMode === 'Week'
-      ? 18
+      ? 22
       : viewMode === 'Month'
-      ? 10
-      : 4
+      ? 14
+      : 5
   const presetScale =
     zoom === 'fit' ? base : zoom === 'detail' ? base * 1.35 : base * 0.72
   return presetScale * gestureZoom
@@ -328,15 +328,15 @@ function tickLabel(date: Date, viewMode: GanttViewMode): string {
     return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
   }
   if (viewMode === 'Month') {
-    return date.toLocaleDateString([], { month: 'short' })
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
   }
   return date.toLocaleDateString([], { month: 'short', year: 'numeric' })
 }
 
 function defaultTaskDuration(viewMode: GanttViewMode): number {
-  if (viewMode === 'Day') return 1
-  if (viewMode === 'Week') return 5
-  if (viewMode === 'Month') return 10
+  if (viewMode === 'Day') return 2
+  if (viewMode === 'Week') return 7
+  if (viewMode === 'Month') return 14
   return 30
 }
 
@@ -1126,11 +1126,14 @@ export function GanttWorkspace({
     const start = selectedTask
       ? formatDate(addDays(parseDate(selectedTask.end), 1))
       : todayDate()
+    const end = formatDate(
+      addDays(parseDate(start), defaultTaskDuration(document.viewMode) - 1),
+    )
     const task: GanttTask = {
       id,
       name,
       start,
-      end: start,
+      end,
       progress: 0,
       dependencies: selectedTask?.id,
       custom_class: 'task-build',
@@ -3150,7 +3153,7 @@ export function GanttWorkspace({
                   )
                   const duration = inclusiveDurationDays(task.start, task.end)
                   const left = startOffset * timeline.scale
-                  const width = Math.max(duration * timeline.scale, 16)
+                  const width = Math.max(duration * timeline.scale, 36)
                   const top = index * timeline.rowHeight + timeline.barTopOffset
                   const color = phaseColor(taskPhase(task))
                   const edgeColor = phaseColor(taskPhase(task), 'edge')

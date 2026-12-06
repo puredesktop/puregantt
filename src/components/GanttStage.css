@@ -387,7 +387,8 @@ main.gantt-shell[data-stage='studio'] .gantt-chart-panel {
 
 .gantt-selection-pill {
   z-index: 16;
-  top: 12px;
+  top: auto;
+  bottom: 62px;
   max-width: calc(100% - 48px);
 }
 
