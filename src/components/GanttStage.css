@@ -1,0 +1,1072 @@
+/* ── The PureGantt Stage ──────────────────────────────────────────────────────
+   The same paradigm as Canvas, PureSlides, PureSite, PureDesign, Pure3D,
+   PureChart, PureImage and PureGraph: one 44px Studio header, the live timeline
+   seated as a board on a calm studio desk, a floating stage pill at the bottom,
+   a floating selection pill at the top, and one flush-docked 320px studio rail
+   on the right, closed by default.
+
+   Every rule starts from [data-stage='studio'] (set only in the whole app) or
+   from a stage-only class, so compact mode held in a page (compact-in-room.css)
+   is untouched. */
+
+.gantt-shell[data-stage='studio'] {
+  --gantt-stage-bg: #efeee9;
+}
+
+[data-platform-theme='dark'] .gantt-shell[data-stage='studio'] {
+  --gantt-stage-bg: #16181c;
+}
+
+:root[data-platform-surface-palette='sepia']:not([data-platform-theme='dark']) .gantt-shell[data-stage='studio'],
+:root[data-theme='sepia']:not([data-platform-theme='dark']) .gantt-shell[data-stage='studio'] {
+  --gantt-stage-bg: #ece2cb;
+}
+
+/* The desk and the rail share one row; the closed rail (hidden) takes no room. The selectors carry the element so they
+   outrank the stacked-sidebar rules of the old layout at ≤ 920px. */
+main.gantt-shell[data-stage='studio'] {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--gantt-stage-bg);
+}
+
+main.gantt-shell[data-stage='studio'] > .gantt-canvas {
+  grid-column: 1;
+  grid-row: 1;
+  padding: 0;
+  background: var(--gantt-stage-bg);
+}
+
+main.gantt-shell[data-stage='studio'] > .gantt-studio-rail {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+main.gantt-shell[data-stage='studio'] .gantt-chart-panel {
+  background: var(--gantt-stage-bg);
+}
+
+/* The stage and the board are plain columns everywhere (compact included), so the timeline fills what is left. */
+.gantt-stage,
+.gantt-board {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The calm desk: the board floats on it, with room below for the stage pill so the pill never covers the last row. */
+.gantt-stage[data-desk] {
+  box-sizing: border-box;
+  padding: 16px 16px 64px;
+  background: var(--gantt-stage-bg);
+}
+
+.gantt-stage[data-desk][data-clean] {
+  padding-bottom: 52px;
+}
+
+.gantt-stage[data-desk] > .gantt-board {
+  overflow: hidden;
+  border: 1px solid var(--n-line, var(--pure-chrome-line));
+  border-radius: 4px;
+  background: var(--n-sheet, var(--gantt-panel));
+  box-shadow: 0 1px 2px rgb(20 23 26 / 0.05), 0 10px 30px rgb(20 23 26 / 0.07);
+}
+
+[data-platform-theme='dark'] .gantt-stage[data-desk] > .gantt-board {
+  border-color: #34373d;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.45), 0 12px 32px rgb(0 0 0 / 0.38);
+}
+
+@media (max-width: 560px) {
+  .gantt-stage[data-desk] {
+    padding: 8px 8px 60px;
+  }
+
+  .gantt-stage[data-desk][data-clean] {
+    padding-bottom: 48px;
+  }
+}
+
+/* ── The one Studio header ───────────────────────────────────────────────── */
+.gantt-appbar.is-studio {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gantt-appbar.is-studio .gantt-chart-title-input {
+  flex: 0 1 260px;
+  min-width: 80px;
+  margin-right: 4px;
+}
+
+.gantt-studio-lead,
+.gantt-studio-trail,
+.gantt-studio-toggles {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+}
+
+.gantt-studio-lead {
+  gap: 2px;
+}
+
+.gantt-studio-lead:empty {
+  display: none;
+}
+
+.gantt-studio-trail {
+  flex: 0 1 auto;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.gantt-studio-toggles {
+  gap: 2px;
+  padding: 0 2px;
+}
+
+.gantt-studio-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--n-soft, var(--gantt-muted));
+  cursor: pointer;
+}
+
+.gantt-studio-icon:hover:not(:disabled) {
+  background: var(--n-hover, var(--pure-chrome-hover));
+  color: var(--n-ink, var(--gantt-text));
+}
+
+.gantt-studio-icon[aria-pressed='true'] {
+  background: var(--n-selected, var(--pure-chrome-selection));
+  color: var(--n-ink, var(--gantt-text));
+}
+
+.gantt-studio-icon:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gantt-studio-icon:focus-visible,
+.gantt-studio-primary:focus-visible {
+  outline: 2px solid var(--p-text, var(--gantt-accent));
+  outline-offset: 1px;
+}
+
+.gantt-studio-save {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 22ch;
+  overflow: hidden;
+  padding: 0 4px;
+  color: var(--n-faint, var(--gantt-muted));
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gantt-studio-save[data-save-state='problem'] {
+  color: var(--gantt-danger);
+}
+
+/* The ONE filled control in the header (R12). */
+.gantt-studio-primary {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 13px;
+  border: 1px solid var(--p-text, var(--gantt-accent));
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: var(--p-text, var(--gantt-accent));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 1px 2px rgb(0 0 0 / 0.22);
+  color: var(--p-on-text, var(--gantt-on-accent));
+  cursor: pointer;
+  font: inherit;
+  font-family: var(--platform-typography-font-family);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gantt-studio-primary:hover:not(:disabled) {
+  border-color: var(--p-deep, var(--gantt-accent));
+  background: var(--p-deep, var(--gantt-accent));
+}
+
+.gantt-studio-primary:disabled {
+  border-color: var(--n-fence, var(--pure-chrome-line));
+  background: var(--n-panel, var(--pure-chrome-surface));
+  box-shadow: none;
+  color: var(--n-faint, var(--gantt-muted));
+  cursor: default;
+}
+
+/* A quiet key hint at the end of a ⋯ row. */
+.gantt-menu-item:has(.gantt-menu-shortcut) {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
+.gantt-menu-shortcut {
+  color: var(--n-faint, var(--gantt-muted));
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* Phone width: the header shows [Open Studio] [⋯] [Export]; the document name gives way (look.ts), these never do. */
+@media (max-width: 560px) {
+  .gantt-header-tools {
+    flex: 0 0 auto;
+  }
+
+  .gantt-appbar.is-studio {
+    gap: 4px;
+  }
+
+  .gantt-appbar.is-studio.is-in-header {
+    flex: 0 0 auto;
+    justify-content: flex-end;
+  }
+
+  .gantt-appbar.is-studio .gantt-chart-title-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .gantt-studio-trail {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+
+  .gantt-studio-primary {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .gantt-appbar.is-studio .gantt-studio-icon,
+  .gantt-appbar.is-studio .gantt-menu-trigger,
+  .gantt-appbar.is-studio .gantt-studio-primary {
+    min-height: 40px;
+  }
+
+  .gantt-appbar.is-studio .gantt-studio-icon,
+  .gantt-appbar.is-studio .gantt-menu-trigger.is-icon-only {
+    width: 40px;
+    min-width: 40px;
+  }
+}
+
+/* ── Floating pills ──────────────────────────────────────────────────────── */
+.gantt-floating {
+  position: absolute;
+  z-index: 15;
+  left: 50%;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  max-width: calc(100% - 24px);
+  height: 36px;
+  padding: 0 4px;
+  border: 1px solid var(--n-line, var(--pure-chrome-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--n-sheet, var(--pure-chrome-surface)) 86%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.08);
+  color: var(--n-ink, var(--gantt-text));
+  font: 12px var(--platform-typography-font-family, sans-serif);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.gantt-floating button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* The pill's + Task is a ghost here, though the compact bar draws the same class filled. */
+.gantt-floating button.gantt-new-task {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.gantt-floating button:hover:not(:disabled) {
+  background: var(--n-hover, var(--pure-chrome-hover));
+}
+
+.gantt-floating button[aria-pressed='true'] {
+  background: var(--n-selected, var(--pure-chrome-selection));
+  color: var(--n-ink, var(--gantt-text));
+  font-weight: 600;
+}
+
+.gantt-floating button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gantt-floating button:focus-visible {
+  outline: 2px solid var(--p-text, var(--gantt-accent));
+  outline-offset: 1px;
+}
+
+.gantt-floating button.gantt-pill-icon {
+  width: 28px;
+  padding: 0;
+  color: var(--n-soft, var(--gantt-muted));
+}
+
+.gantt-pill-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.gantt-pill-short {
+  display: none;
+}
+
+.gantt-pill-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--n-line, var(--pure-chrome-line));
+}
+
+.gantt-stage-pill {
+  bottom: 14px;
+}
+
+.gantt-selection-pill {
+  z-index: 16;
+  top: 12px;
+  max-width: calc(100% - 48px);
+}
+
+.gantt-pill-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 28ch;
+  overflow: hidden;
+  padding: 0 6px 0 10px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.gantt-stage-note {
+  bottom: 58px;
+  gap: 6px;
+  height: 30px;
+  max-width: min(560px, calc(100% - 24px));
+  overflow: hidden;
+  padding: 0 4px 0 12px;
+  border-radius: 15px;
+}
+
+.gantt-stage-note[data-alone] {
+  bottom: 14px;
+}
+
+.gantt-stage-note[data-tone='problem'] {
+  border-color: var(--gantt-danger);
+}
+
+.gantt-note-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gantt-stage-note button.gantt-pill-icon {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+
+.gantt-clean-hint {
+  position: absolute;
+  z-index: 15;
+  bottom: 16px;
+  left: 50%;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--n-sheet, var(--pure-chrome-surface)) 72%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: none;
+  color: var(--n-faint, var(--gantt-muted));
+  cursor: pointer;
+  font: 12px var(--platform-typography-font-family, sans-serif);
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  animation: puregantt-clean-hint 2.8s ease forwards;
+}
+
+.gantt-clean-hint:hover,
+.gantt-clean-hint:focus-visible {
+  animation: none;
+  color: var(--n-ink, var(--gantt-text));
+  opacity: 1;
+}
+
+.gantt-clean-hint:focus-visible {
+  outline: 2px solid var(--p-text, var(--gantt-accent));
+  outline-offset: 1px;
+}
+
+@keyframes puregantt-clean-hint {
+  0%,
+  70% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gantt-clean-hint {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .gantt-pill-word {
+    display: none;
+  }
+
+  .gantt-floating button:has(> .gantt-pill-word) {
+    width: 32px;
+    padding: 0;
+  }
+}
+
+/* A phone: the scale reads D W M Y; each button keeps its full name for assistive tech and its tooltip. */
+@media (max-width: 480px) {
+  .gantt-pill-full {
+    display: none;
+  }
+
+  .gantt-pill-short {
+    display: inline;
+  }
+
+  .gantt-pill-group button {
+    min-width: 30px;
+    padding: 0 6px;
+  }
+
+  .gantt-pill-label {
+    max-width: 12ch;
+  }
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .gantt-floating {
+    height: auto;
+    min-height: 44px;
+    padding: 2px 4px;
+  }
+
+  .gantt-floating button {
+    min-height: 40px;
+  }
+
+  .gantt-floating button.gantt-pill-icon {
+    width: 40px;
+  }
+
+  .gantt-stage-note {
+    bottom: 68px;
+    height: 40px;
+    min-height: 40px;
+    border-radius: 20px;
+  }
+
+  .gantt-stage-note[data-alone] {
+    bottom: 14px;
+  }
+
+  .gantt-stage-note button.gantt-pill-icon {
+    width: 32px;
+    min-height: 32px;
+  }
+
+  .gantt-stage[data-desk] {
+    padding-bottom: 72px;
+  }
+}
+
+/* ── The studio rail ─────────────────────────────────────────────────────── */
+.gantt-studio-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 320px;
+  max-width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  border-left: 1px solid var(--n-line, var(--pure-chrome-line));
+  background: var(--n-sheet, var(--gantt-panel));
+  color: var(--n-ink, var(--gantt-text));
+  font: 12px/1.45 var(--platform-typography-font-family, sans-serif);
+}
+
+.gantt-studio-rail[hidden] {
+  display: none !important;
+}
+
+.gantt-studio-rail > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--n-fence, var(--pure-chrome-fence));
+}
+
+/* Scoped to the header: the sub-tab nav is a tablist too, and must never stretch. */
+.gantt-studio-rail > header > [role='tablist'] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gantt-rail-tab,
+.gantt-rail-close {
+  box-sizing: border-box;
+  height: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: transparent;
+  box-shadow: none;
+  color: var(--n-soft, var(--gantt-muted));
+  cursor: pointer;
+  font: inherit;
+}
+
+.gantt-rail-tab {
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.gantt-rail-tab:hover,
+.gantt-rail-close:hover {
+  background: var(--n-hover, var(--pure-chrome-hover));
+  color: var(--n-ink, var(--gantt-text));
+}
+
+.gantt-rail-tab[aria-selected='true'] {
+  background: var(--n-selected, var(--pure-chrome-selection));
+  color: var(--n-ink, var(--gantt-text));
+  font-weight: 600;
+}
+
+.gantt-rail-close {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+}
+
+.gantt-rail-tab:focus-visible,
+.gantt-rail-close:focus-visible,
+.gantt-rail-pill:focus-visible {
+  outline: 2px solid var(--p-text, var(--gantt-accent));
+  outline-offset: 1px;
+}
+
+.gantt-studio-rail > nav {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 38px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--n-fence, var(--pure-chrome-fence));
+  scrollbar-width: none;
+}
+
+.gantt-studio-rail > nav::-webkit-scrollbar {
+  display: none;
+}
+
+.gantt-rail-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--n-soft, var(--gantt-muted));
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.gantt-rail-pill:hover {
+  background: var(--n-hover, var(--pure-chrome-hover));
+  color: var(--n-ink, var(--gantt-text));
+}
+
+.gantt-rail-pill[aria-selected='true'] {
+  border-color: var(--n-line, var(--pure-chrome-line));
+  background: var(--n-selected, var(--pure-chrome-selection));
+  color: var(--n-ink, var(--gantt-text));
+  font-weight: 600;
+}
+
+.gantt-rail-badge {
+  box-sizing: border-box;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--b-amber, #e0a020) 24%, transparent);
+  color: var(--n-ink, var(--gantt-text));
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.gantt-rail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 0 14px 16px;
+  scrollbar-width: thin;
+}
+
+.gantt-rail-section {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding-top: 14px;
+}
+
+.gantt-rail-section[hidden] {
+  display: none;
+}
+
+.gantt-rail-empty,
+.gantt-rail-hint {
+  margin: 0;
+  color: var(--n-faint, var(--gantt-muted));
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.gantt-rail-heading {
+  margin: 0;
+  color: var(--n-soft, var(--gantt-muted));
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: var(--pure-chrome-label-tracking, 0.04em);
+  text-transform: uppercase;
+}
+
+.gantt-rail-group {
+  display: grid;
+  gap: 6px;
+}
+
+.gantt-rail-segmented {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--n-fence, var(--pure-chrome-fence));
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: var(--n-panel, var(--gantt-panel-soft));
+}
+
+.gantt-rail-segmented button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 26px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--n-soft, var(--gantt-muted));
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.gantt-rail-segmented button:hover {
+  color: var(--n-ink, var(--gantt-text));
+}
+
+.gantt-rail-segmented button[aria-pressed='true'] {
+  background: var(--n-sheet, var(--gantt-panel));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  color: var(--n-ink, var(--gantt-text));
+  font-weight: 600;
+}
+
+.gantt-rail-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--n-ink, var(--gantt-text));
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.gantt-rail-check input {
+  margin: 0;
+  accent-color: var(--p-text, var(--gantt-accent));
+}
+
+.gantt-rail-check small {
+  margin-left: auto;
+  color: var(--n-faint, var(--gantt-muted));
+  font-size: 11px;
+}
+
+.gantt-rail-field {
+  display: grid;
+  gap: 4px;
+  color: var(--n-soft, var(--gantt-muted));
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.gantt-rail-field input {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--pure-chrome-line);
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: var(--n-sheet, var(--pure-chrome-surface));
+  color: var(--gantt-text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.gantt-rail-field input:focus {
+  border-color: var(--gantt-accent);
+  box-shadow: inset 0 0 0 1px var(--gantt-accent);
+}
+
+.gantt-rail-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gantt-rail-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--n-btn-line, var(--pure-chrome-line));
+  border-bottom-color: var(--n-btn-foot, var(--pure-chrome-line));
+  border-radius: 3px;
+  background: var(--n-sheet, var(--pure-chrome-surface));
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.08);
+  color: var(--gantt-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gantt-rail-button:hover:not(:disabled) {
+  border-color: var(--n-btn-foot, var(--pure-chrome-line));
+  background: var(--n-hover, var(--pure-chrome-hover));
+}
+
+.gantt-rail-button:disabled {
+  border-color: var(--n-fence, var(--pure-chrome-line));
+  background: var(--n-panel, var(--pure-chrome-surface));
+  box-shadow: none;
+  color: var(--gantt-muted);
+  cursor: default;
+}
+
+.gantt-rail-button.is-danger:hover:not(:disabled) {
+  border-color: var(--gantt-danger);
+  color: var(--gantt-danger);
+}
+
+.gantt-rail-button:focus-visible {
+  outline: 2px solid var(--p-text, var(--gantt-accent));
+  outline-offset: 2px;
+}
+
+/* In the rail the selected task's fields sit flat, without the sidebar's card edge. */
+.gantt-studio-rail .gantt-selected {
+  overflow: visible;
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+}
+
+.gantt-rail-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--n-fence, var(--pure-chrome-fence));
+  border-bottom: 1px solid var(--n-fence, var(--pure-chrome-fence));
+}
+
+.gantt-rail-stats > div {
+  display: grid;
+  gap: 2px;
+  padding: 8px 0 8px 10px;
+}
+
+.gantt-rail-stats > div:first-child {
+  padding-left: 0;
+}
+
+.gantt-rail-stats > div + div {
+  border-left: 1px solid var(--n-fence, var(--pure-chrome-fence));
+}
+
+.gantt-rail-stats strong {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.gantt-rail-stats span {
+  color: var(--n-faint, var(--gantt-muted));
+  font-size: 11px;
+}
+
+.gantt-rail-facts {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+
+.gantt-rail-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--n-fence, var(--pure-chrome-fence));
+}
+
+.gantt-rail-facts dt {
+  color: var(--n-soft, var(--gantt-muted));
+}
+
+.gantt-rail-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+.gantt-rail-facts [data-tone='problem'] {
+  color: var(--gantt-critical);
+}
+
+.gantt-rail-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gantt-rail-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--pure-chrome-radius, 3px);
+  background: transparent;
+  color: var(--gantt-text);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.gantt-rail-list button:hover {
+  background: var(--n-hover, var(--pure-chrome-hover));
+}
+
+.gantt-rail-list button span:last-child {
+  flex: none;
+  color: var(--n-faint, var(--gantt-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.gantt-rail-exports {
+  display: grid;
+  gap: 8px;
+}
+
+.gantt-rail-export {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--n-fence, var(--pure-chrome-fence));
+  border-radius: 4px;
+}
+
+.gantt-rail-export strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.gantt-rail-export span {
+  color: var(--n-faint, var(--gantt-muted));
+  font-size: 11.5px;
+}
+
+/* Narrow: the rail lays over the desk from the right edge, full height, rather than squeezing the timeline away. */
+@media (max-width: 760px) {
+  main.gantt-shell[data-stage='studio'] > .gantt-studio-rail {
+    position: absolute;
+    z-index: 20;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    box-shadow: -12px 0 32px rgb(0 0 0 / 0.16);
+  }
+}
+
+@media (max-width: 560px) {
+  main.gantt-shell[data-stage='studio'] > .gantt-studio-rail {
+    width: 100%;
+    border-left: 0;
+  }
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .gantt-rail-tab,
+  .gantt-rail-close {
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .gantt-rail-close {
+    width: 40px;
+    min-width: 40px;
+  }
+
+  .gantt-rail-pill {
+    height: 32px;
+    min-height: 32px;
+  }
+
+  .gantt-studio-rail > header {
+    height: 48px;
+  }
+
+  .gantt-studio-rail > nav {
+    height: auto;
+    min-height: 38px;
+    padding: 4px 10px;
+  }
+
+  .gantt-rail-button,
+  .gantt-rail-segmented button,
+  .gantt-rail-list button {
+    min-height: 40px;
+  }
+
+  .gantt-rail-field input {
+    min-height: 40px;
+    font-size: 16px;
+  }
+}

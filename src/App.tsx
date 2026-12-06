@@ -115,8 +115,10 @@ function GanttDocumentApp({
   const [error, setError] = useState<string | null>(null)
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const compact = useCompactInRoom()
-  // The app header's row, where the timeline tools sit (one 44px bar). Held
-  // in a page the header is hidden, so the workspace draws its own bar.
+  // The app header's row, where the Studio header sits (Undo/Redo, the save
+  // state, the three studio rail toggles, ⋯ and Export: one 44px bar, never a
+  // second one above the desk). Held in a page the header is hidden, so the
+  // workspace draws its own compact bar.
   const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null)
 
   // The live document. Kept current synchronously by every writer so agent
@@ -388,7 +390,8 @@ function GanttDocumentApp({
       }
       headerActions={
         <>
-          <div ref={setToolbarHost} className="gantt-header-tools" />
+          {/* GanttWorkspace portals its Studio header (GanttStudioBar) in here. */}
+          <div ref={setToolbarHost} className="gantt-header-tools" data-gantt-header-slot="" />
           <DocumentHeaderActions
             lifecycle={lifecycle}
             title={document.title || DEFAULT_GANTT_TITLE}

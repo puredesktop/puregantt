@@ -4,6 +4,8 @@ import { defineConfig } from 'vite'
 import { appDevServerFromManifest } from '../../scripts/vite/app-server.mjs'
 
 export default defineConfig({
+  // Relative asset URLs, so the built app loads from wherever the suite installs it.
+  base: './',
   plugins: [
     react({
       plugins: [

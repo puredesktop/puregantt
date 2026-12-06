@@ -24,6 +24,8 @@ export type ToolbarMenuEntry =
       tone?: 'danger'
       title?: string
       className?: string
+      /** A quiet key hint at the row's end (W, ⌘Z). */
+      shortcut?: string
     }
   | {
       kind: 'radio' | 'check'
@@ -34,6 +36,7 @@ export type ToolbarMenuEntry =
       disabled?: boolean
       title?: string
       className?: string
+      shortcut?: string
     }
 
 interface ToolbarMenuProps {
@@ -296,6 +299,9 @@ export function ToolbarMenu({
                   {checked ? <CheckGlyph /> : null}
                 </span>
                 <span className="gantt-menu-item-label">{entry.label}</span>
+                {entry.shortcut ? (
+                  <kbd className="gantt-menu-shortcut">{entry.shortcut}</kbd>
+                ) : null}
               </button>
             )
           })}

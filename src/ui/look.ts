@@ -322,6 +322,18 @@ export const GanttLook = createGlobalStyle`
   }
   /* Dots are small squares. */
   :root:root body [class*='AppHeader__HomeDot-'] { border-radius: 1px; }
+
+  /* The Stage Paradigm's header (the Studio header, seated in AppFrame's one row). Phone width: the document name gives
+     way (ellipsized, at most 140px); the Studio controls and Settings keep their own width, so [Open Studio] [⋯]
+     [Export] never overlap the Settings gear. Held in a page the header is hidden, so this never applies there. */
+  @media (max-width: 560px) {
+    :root:root body [class*='AppHeader__DocumentSwitch-'] { flex: 0 1 auto; min-width: 0; max-width: 140px; }
+    :root:root body [class*='AppHeader__ActionSlot-'] { flex: 0 0 auto; max-width: 100%; }
+  }
+  /* The stage's own chrome is one row by design: it folds, never wraps. */
+  @media (max-width: 768px) {
+    :root body [role='toolbar'][data-stage-chrome] { flex-wrap: nowrap; }
+  }
   :root input[type='checkbox'] { accent-color: var(--p-text); }
 
   /* Held in a page (compact-in-room.css), on Sepia: the held surface is the desk's warm paper (the --n-* neutrals above)

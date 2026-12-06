@@ -68,6 +68,29 @@ export async function readTextFile(path: string): Promise<string> {
   return bridge.call<string>(PLATFORM_BRIDGE_METHODS.FS_READ, [path])
 }
 
+/** Write a text export (SVG, CSV) into the open package. */
+export async function writeTextFile(
+  path: string,
+  content: string,
+): Promise<void> {
+  await bridge.call(PLATFORM_BRIDGE_METHODS.FS_WRITE, [path, content])
+}
+
+/** Write a binary export (PNG) into the open package. */
+export async function writeBinaryFile(
+  path: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  let binary = ''
+  const chunk = 0x8000
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
+  }
+  await bridge.call(PLATFORM_BRIDGE_METHODS.FS_WRITE_BINARY, [
+    { path, base64: btoa(binary) },
+  ])
+}
+
 /**
  * Open the shell's agent drawer — the one place to talk to the timeline.
  * The drawer's agent drives this app through its declared tools.

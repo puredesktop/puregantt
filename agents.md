@@ -193,7 +193,8 @@ place to talk to the timeline, and these operations are how it acts.
 `setView` changes the chart's view only — nothing is saved or logged.
 
 Every tool has the same effect as the matching control in the app: the
-chart's drag, the sidebar fields, the link handles and the phase list
+chart's drag, the studio rail's task fields (Plan → Task; the sidebar when
+held in a page), the link handles and the phase list
 write through the same rules, so a link the chart refuses is a link
 `updateTasks` and `fn_buildPlan` refuse too.
 

@@ -45,6 +45,42 @@ import {
 import { GANTT_SAMPLES } from '../lib/ganttSamples'
 import { GANTT_VIEW_MODES } from '../constants'
 import { documentRefs, phaseRefs, taskRefs } from '../lib/agentRefs'
+import { writeBinaryFile, writeTextFile } from '../bridge/platformBridge'
+import {
+  GANTT_EXPORT_FORMATS,
+  downloadExport,
+  ganttCsv,
+  ganttExportFileName,
+  ganttExportPath,
+  ganttSvg,
+  pngFromSvg,
+  type GanttExportFormat,
+} from '../lib/ganttExport'
+import {
+  emptyHistory,
+  recordEdit,
+  redoEdit,
+  undoEdit,
+  type HistoryMove,
+} from '../lib/ganttHistory'
+import { scheduleHealth } from '../lib/scheduleHealth'
+import {
+  CleanHint,
+  GanttSelectionPill,
+  GanttStagePill,
+  GanttStudioBar,
+  MoreGlyph,
+  StageNote,
+  ganttStageMenuEntries,
+  useNarrow,
+  useStageKeys,
+} from './GanttStageChrome'
+import {
+  DEFAULT_STUDIO_SECTION,
+  GanttStudioRail,
+  type GanttStudioSections,
+  type GanttStudioTab,
+} from './GanttStudioRail'
 import type {
   GanttBaseline,
   GanttDocument,
@@ -193,20 +229,9 @@ function PlusGlyph(): React.ReactElement {
   )
 }
 
-function MoreGlyph(): React.ReactElement {
-  return (
-    <svg
-      className="gantt-glyph gantt-glyph-more"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="3.5" cy="8" r="1.25" />
-      <circle cx="8" cy="8" r="1.25" />
-      <circle cx="12.5" cy="8" r="1.25" />
-    </svg>
-  )
-}
+/** A notice that reports a refusal or failure stays until dismissed; anything else fades on its own. */
+const PROBLEM_NOTICE = /^not |could not|cannot|fail|error/i
+const NOTICE_FADE_MS = 5_000
 
 function taskPhase(task: GanttTask): string {
   return (
@@ -432,9 +457,59 @@ export function GanttWorkspace({
   const timelineBodyRef = useRef<HTMLDivElement | null>(null)
   const taskLabelsRef = useRef<HTMLDivElement | null>(null)
 
+  // ── The stage (whole app only; never held in a page) ──────────────────────
+  // The studio rail is closed by default so the timeline owns the window; the
+  // clean preview (W) shows the timeline alone on the desk.
+  const [railOpen, setRailOpen] = useState(false)
+  const [railTab, setRailTab] = useState<GanttStudioTab>('plan')
+  const [railSection, setRailSection] = useState<Record<GanttStudioTab, string>>(
+    DEFAULT_STUDIO_SECTION,
+  )
+  const [cleanState, setClean] = useState(false)
+  const clean = cleanState && !compact
+  const showStageChrome = !compact && !clean
+  const tiny = useNarrow(560)
+  const [exporting, setExporting] = useState(false)
+  useStageKeys({ enabled: !compact, clean, setClean })
+
+  const openRail = (tab: GanttStudioTab, section?: string): void => {
+    setRailTab(tab)
+    if (section) setRailSection(current => ({ ...current, [tab]: section }))
+    setClean(false)
+    setRailOpen(true)
+  }
+
+  // ── Undo and redo for hand edits ──────────────────────────────────────────
+  // Every edit made here is recorded; a document that arrives from outside
+  // (another file, an agent write, a merge from a second copy) starts a fresh
+  // history, so an undo never rolls back work this copy did not make.
+  const historyRef = useRef(emptyHistory())
+  const lastEmittedRef = useRef(document)
+  const [canUndo, setCanUndo] = useState(false)
+  const [canRedo, setCanRedo] = useState(false)
+  const syncHistoryFlags = (): void => {
+    setCanUndo(historyRef.current.past.length > 0)
+    setCanRedo(historyRef.current.future.length > 0)
+  }
+
+  useEffect(() => {
+    if (document === lastEmittedRef.current) return
+    lastEmittedRef.current = document
+    historyRef.current = emptyHistory()
+    setCanUndo(false)
+    setCanRedo(false)
+  }, [document])
+
   useEffect(() => {
     documentRef.current = document
   }, [document])
+
+  // A passing notice fades; a refusal stays until the next change or a dismiss.
+  useEffect(() => {
+    if (!notice || PROBLEM_NOTICE.test(notice)) return undefined
+    const timer = window.setTimeout(() => setNotice(null), NOTICE_FADE_MS)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   const syncTaskLabelScroll = (scrollTop: number): void => {
     if (!taskLabelsRef.current) return
@@ -728,16 +803,38 @@ export function GanttWorkspace({
     visibleTaskMap,
   ])
 
-  const updateDocument = (patch: Partial<GanttDocument>): void => {
-    const nextDocument = {
-      ...documentRef.current,
-      ...patch,
-      updatedAt: new Date().toISOString(),
-    }
+  const emitDocument = (nextDocument: GanttDocument): void => {
     documentRef.current = nextDocument
+    lastEmittedRef.current = nextDocument
     setNotice(null)
     onChange(nextDocument)
   }
+
+  const updateDocument = (patch: Partial<GanttDocument>): void => {
+    const before = documentRef.current
+    historyRef.current = recordEdit(historyRef.current, before, Date.now())
+    syncHistoryFlags()
+    emitDocument({
+      ...before,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    })
+  }
+
+  const applyHistoryMove = (move: HistoryMove | null): void => {
+    if (!move) return
+    historyRef.current = move.history
+    syncHistoryFlags()
+    setEditingTaskId(null)
+    setLinkDrag(null)
+    setLinkTargetTaskId(null)
+    emitDocument({ ...move.document, updatedAt: new Date().toISOString() })
+  }
+
+  const undo = (): void =>
+    applyHistoryMove(undoEdit(historyRef.current, documentRef.current))
+  const redo = (): void =>
+    applyHistoryMove(redoEdit(historyRef.current, documentRef.current))
 
   const cycleNotice = (cycle: string[]): string =>
     `Not linked: ${cycle.join(' → ')} would wait on each other in a loop.`
@@ -786,7 +883,10 @@ export function GanttWorkspace({
       task => task.id === editingTaskId,
     )
     const nextName = editingTaskName.trim() || currentTask?.name || 'Untitled task'
-    updateTask(editingTaskId, { name: nextName })
+    // An unchanged name is not an edit: it must not become an empty undo step.
+    if (currentTask && nextName !== currentTask.name) {
+      updateTask(editingTaskId, { name: nextName })
+    }
     setEditingTaskId(null)
     setEditingTaskName('')
   }
@@ -1205,6 +1305,83 @@ export function GanttWorkspace({
     removeDependency(sourceId, targetId)
   }
 
+  /** Scroll so today sits a third of the way across the visible chart. */
+  const jumpToToday = (): void => {
+    if (timeline.todayOffset < 0 || timeline.todayOffset > timeline.days) {
+      setNotice('Today is outside this timeline’s dates.')
+      return
+    }
+    const scrollTarget = timelineScrollRef.current
+    if (!scrollTarget) return
+    const visibleWidth = Math.max(
+      0,
+      scrollTarget.clientWidth - timeline.labelWidth,
+    )
+    scrollTarget.scrollLeft = Math.max(
+      0,
+      timeline.todayOffset * timeline.scale - visibleWidth / 3,
+    )
+  }
+
+  /** Fit the whole plan into the visible width of the chart. */
+  const fitTimeline = (): void => {
+    setZoom('fit')
+    const scrollTarget = timelineScrollRef.current
+    const available = scrollTarget
+      ? scrollTarget.clientWidth - timeline.labelWidth - 24
+      : 0
+    const base = scaleFor(document.viewMode, 'fit', 1)
+    setGestureZoom(
+      available > 0 ? clampGestureZoom(available / (timeline.days * base)) : 1,
+    )
+    window.requestAnimationFrame(() => {
+      if (timelineScrollRef.current) timelineScrollRef.current.scrollLeft = 0
+    })
+  }
+
+  /**
+   * Export the plan. A saved timeline keeps its exports inside its package
+   * (assets/exports); a draft with no package yet downloads the file.
+   */
+  const runExport = async (format: GanttExportFormat): Promise<void> => {
+    const current = documentRef.current
+    if (!current.tasks.length) {
+      setNotice('Not exported: add a task first.')
+      return
+    }
+    const fileName = ganttExportFileName(current.title, format)
+    setExporting(true)
+    try {
+      let content: string | Uint8Array
+      if (format === 'csv') {
+        content = ganttCsv(current)
+      } else {
+        const picture = ganttSvg(current, todayDate())
+        content =
+          format === 'svg'
+            ? picture.svg
+            : await pngFromSvg(picture.svg, picture.width, picture.height)
+      }
+      const path = ganttExportPath(documentPath, fileName)
+      if (path) {
+        if (typeof content === 'string') await writeTextFile(path, content)
+        else await writeBinaryFile(path, content)
+        setNotice(`Exported ${fileName} into this timeline’s exports.`)
+      } else {
+        downloadExport(fileName, content, format)
+        setNotice(`Downloaded ${fileName}.`)
+      }
+    } catch (exportError) {
+      setNotice(
+        `Could not export ${fileName}: ${
+          exportError instanceof Error ? exportError.message : String(exportError)
+        }`,
+      )
+    } finally {
+      setExporting(false)
+    }
+  }
+
   // The drawer's setView tool and the sidebar controls share this state.
   viewRef.current = {
     get: (): GanttView => ({
@@ -1464,7 +1641,25 @@ export function GanttWorkspace({
 
   useEffect(() => {
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent): void => {
+      // The stage keys (W, Escape out of clean preview) mark what they handled.
+      if (event.defaultPrevented) return
       if (isEditableTarget(event.target)) return
+      // ⌘Z / ⇧⌘Z / Ctrl+Y step through this copy's own edits. Fields keep
+      // their native undo (the editable check above).
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        const key = event.key.toLowerCase()
+        if (key === 'z') {
+          event.preventDefault()
+          if (event.shiftKey) redo()
+          else undo()
+          return
+        }
+        if (key === 'y' && event.ctrlKey && !event.metaKey) {
+          event.preventDefault()
+          redo()
+          return
+        }
+      }
       // ⌘N / ⌘S / ⌘O belong to the document hotkeys; a bare "n" adds a task,
       // a modified one must not also add one to the timeline being left.
       if (event.metaKey || event.ctrlKey || event.altKey) return
@@ -1513,9 +1708,12 @@ export function GanttWorkspace({
   })
 
   // ── The one app bar ──────────────────────────────────────────────────────
-  // Scale, zoom, rows and overlays share one View menu; baselines one quiet
-  // menu; one filled primary; everything else in ⋯. In the shell it sits in
-  // the app header's row, so the timeline starts right under that 44px bar.
+  // The whole app draws the Studio header (GanttStudioBar): Undo/Redo, the
+  // quiet save state, the three rail toggles, ⋯ and one filled Export; scale
+  // sits on the stage pill and the rest in the studio rail. Held in a page it
+  // draws the compact bar: View menu, Baseline menu, New task and ⋯. In the
+  // shell either sits in the app header's row, so the desk starts right under
+  // that 44px bar.
   const zoomLabel =
     ZOOM_OPTIONS.find(option => option.value === zoom)?.label ?? 'Fit'
 
@@ -1706,11 +1904,107 @@ export function GanttWorkspace({
       : ''
   }`
 
+  const cpMeta =
+    criticalPathActive && criticalPath.projectFinishDate ? (
+      <span
+        className="gantt-cp-meta is-visible"
+        data-chrome="meta"
+        title="Critical path: project span and finish date"
+        {...compactPart(compact, 'hide')}
+      >
+        <span className="gantt-cp-dot" aria-hidden="true" />
+        {`${criticalPath.projectDurationDays}d span · Finish ${criticalPath.projectFinishDate}`}
+      </span>
+    ) : null
+
+  // One baseline control, drawn in the compact bar or in Plan → Baseline.
+  const baselineControl =
+    baselineDraftMode === 'none' ? (
+      <ToolbarMenu
+        className={`gantt-baseline-menu ${activeBaseline ? 'is-active' : ''}`}
+        label="Baseline"
+        ariaLabel={
+          activeBaseline ? `Baseline: ${activeBaseline.name}` : 'Baseline: Off'
+        }
+        title={
+          activeBaseline
+            ? `Comparing against "${activeBaseline.name}"`
+            : 'Save or compare a named baseline'
+        }
+        entries={baselineMenuEntries}
+      />
+    ) : (
+      <form
+        className="gantt-baseline-form"
+        onSubmit={event => {
+          event.preventDefault()
+          commitBaselineDraft()
+        }}
+      >
+        <input
+          ref={baselineInputRef}
+          type="text"
+          aria-label={
+            baselineDraftMode === 'save' ? 'Baseline name' : 'Rename baseline'
+          }
+          className="gantt-baseline-input"
+          placeholder="e.g. Board Approved v1"
+          value={baselineNameInput}
+          onChange={event => setBaselineNameInput(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              cancelBaselineDraft()
+            }
+          }}
+        />
+        <button
+          type="submit"
+          className="gantt-toolbar-btn gantt-toolbar-btn-primary"
+          title={
+            baselineDraftMode === 'save'
+              ? 'Save this baseline'
+              : 'Rename this baseline'
+          }
+        >
+          {baselineDraftMode === 'save' ? 'Save' : 'Update'}
+        </button>
+        <button
+          type="button"
+          className="gantt-toolbar-btn"
+          title="Cancel (Esc)"
+          onClick={cancelBaselineDraft}
+        >
+          Cancel
+        </button>
+      </form>
+    )
+
+  // The whole app's ⋯: the stage's own entries first, then the plan's.
+  const studioMoreEntries: ToolbarMenuEntry[] = [
+    ...ganttStageMenuEntries({
+      clean,
+      hasTasks: document.tasks.length > 0,
+      onToggleClean: () => setClean(!clean),
+      onFit: fitTimeline,
+      onToday: jumpToToday,
+      onExport: format => void runExport(format),
+    }),
+    { kind: 'divider', id: 'stage-divider-plan' },
+    ...moreMenuEntries,
+  ]
+
+  const shownStatus = (error ?? status).replace(/\.$/, '')
+
   const appBar = (
     <div
-      className={`gantt-appbar ${isInHeader ? 'is-in-header' : ''}`}
+      className={`gantt-appbar ${isInHeader ? 'is-in-header' : ''} ${
+        compact ? '' : 'is-studio'
+      }`}
       role="toolbar"
       aria-label="Timeline tools"
+      data-stage-chrome={compact ? undefined : ''}
+      data-gantt-studio-bar={compact ? undefined : ''}
     >
       {showTitleField ? (
         // The one title: edited where the plan is.
@@ -1732,113 +2026,73 @@ export function GanttWorkspace({
           }}
         />
       ) : null}
-      <span
-        className={`gantt-appbar-status ${error ? 'is-error' : ''}`}
-        data-chrome="meta"
-        title={statusText}
-        {...compactPart(compact, 'hide')}
-      >
-        {statusText}
-      </span>
-      {criticalPathActive && criticalPath.projectFinishDate ? (
-        <span
-          className="gantt-cp-meta is-visible"
-          data-chrome="meta"
-          title="Critical path: project span and finish date"
-          {...compactPart(compact, 'hide')}
-        >
-          <span className="gantt-cp-dot" aria-hidden="true" />
-          {`${criticalPath.projectDurationDays}d span · Finish ${criticalPath.projectFinishDate}`}
-        </span>
-      ) : null}
-      <ToolbarMenu
-        className="gantt-view-menu"
-        label={document.viewMode}
-        ariaLabel={`View: ${document.viewMode} scale, ${zoomLabel} zoom`}
-        title="Scale, zoom, row density and overlays"
-        entries={viewMenuEntries}
-      />
-      <span className="gantt-appbar-slot" {...compactPart(compact, 'hide')}>
-        {baselineDraftMode === 'none' ? (
-          <ToolbarMenu
-            className={`gantt-baseline-menu ${activeBaseline ? 'is-active' : ''}`}
-            label="Baseline"
-            ariaLabel={
-              activeBaseline
-                ? `Baseline: ${activeBaseline.name}`
-                : 'Baseline: Off'
-            }
-            title={
-              activeBaseline
-                ? `Comparing against "${activeBaseline.name}"`
-                : 'Save or compare a named baseline'
-            }
-            entries={baselineMenuEntries}
-          />
-        ) : (
-          <form
-            className="gantt-baseline-form"
-            onSubmit={event => {
-              event.preventDefault()
-              commitBaselineDraft()
-            }}
+      {compact ? (
+        // Held in a page: the compact bar, unchanged (compact-in-room.css).
+        <>
+          <span
+            className={`gantt-appbar-status ${error ? 'is-error' : ''}`}
+            data-chrome="meta"
+            title={statusText}
+            {...compactPart(compact, 'hide')}
           >
-            <input
-              ref={baselineInputRef}
-              type="text"
-              aria-label={
-                baselineDraftMode === 'save' ? 'Baseline name' : 'Rename baseline'
-              }
-              className="gantt-baseline-input"
-              placeholder="e.g. Board Approved v1"
-              value={baselineNameInput}
-              onChange={event => setBaselineNameInput(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  cancelBaselineDraft()
-                }
-              }}
-            />
-            <button
-              type="submit"
-              className="gantt-toolbar-btn gantt-toolbar-btn-primary"
-              title={
-                baselineDraftMode === 'save'
-                  ? 'Save this baseline'
-                  : 'Rename this baseline'
-              }
-            >
-              {baselineDraftMode === 'save' ? 'Save' : 'Update'}
-            </button>
-            <button
-              type="button"
-              className="gantt-toolbar-btn"
-              title="Cancel (Esc)"
-              onClick={cancelBaselineDraft}
-            >
-              Cancel
-            </button>
-          </form>
-        )}
-      </span>
-      <button
-        type="button"
-        className="gantt-button-primary gantt-new-task"
-        title="Add a task after the selected one (N)"
-        onClick={() => addTask()}
-      >
-        <PlusGlyph />
-        <span>New task</span>
-      </button>
-      <ToolbarMenu
-        className="gantt-more-menu"
-        icon={<MoreGlyph />}
-        ariaLabel="More actions"
-        title="More actions"
-        align="end"
-        entries={moreMenuEntries}
-      />
+            {statusText}
+          </span>
+          {cpMeta}
+          <ToolbarMenu
+            className="gantt-view-menu"
+            label={document.viewMode}
+            ariaLabel={`View: ${document.viewMode} scale, ${zoomLabel} zoom`}
+            title="Scale, zoom, row density and overlays"
+            entries={viewMenuEntries}
+          />
+          <span className="gantt-appbar-slot" {...compactPart(compact, 'hide')}>
+            {baselineControl}
+          </span>
+          <button
+            type="button"
+            className="gantt-button-primary gantt-new-task"
+            title="Add a task after the selected one (N)"
+            onClick={() => addTask()}
+          >
+            <PlusGlyph />
+            <span>New task</span>
+          </button>
+          <ToolbarMenu
+            className="gantt-more-menu"
+            icon={<MoreGlyph />}
+            ariaLabel="More actions"
+            title="More actions"
+            align="end"
+            entries={moreMenuEntries}
+          />
+        </>
+      ) : (
+        // The whole app: the one Studio header.
+        <GanttStudioBar
+          tiny={tiny}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={undo}
+          onRedo={redo}
+          status={shownStatus}
+          statusTitle={statusText}
+          error={Boolean(error)}
+          meta={cpMeta}
+          rail={railOpen && !clean ? railTab : null}
+          onToggleRail={tab =>
+            railOpen && !clean && railTab === tab
+              ? setRailOpen(false)
+              : openRail(tab)
+          }
+          onOpenStudio={() =>
+            railOpen && !clean
+              ? setRailOpen(false)
+              : openRail(selectedTask ? 'plan' : railTab)
+          }
+          moreEntries={studioMoreEntries}
+          onExport={() => openRail('direct', 'export')}
+        />
+      )}
     </div>
   )
 
@@ -1846,87 +2100,9 @@ export function GanttWorkspace({
     Boolean(criticalPath.hasCycle && criticalPath.cycle) ||
     Boolean(baselineComparison && activeBaseline)
 
-  return (
-    <main className="gantt-shell" data-app="gantt" {...(compact ? { 'data-compact': selectedTask || selectedDependencyKey ? 'with-selected' : 'plan' } : undefined)}>
-      <aside
-        className="gantt-sidebar"
-        data-chrome="sidebar"
-        aria-label="Timeline controls"
-      >
-        <section className="gantt-stats" aria-label="Overview">
-          <div>
-            <strong>{taskCount}</strong>
-            <span data-chrome="section-label">tasks</span>
-          </div>
-          <div>
-            <strong>{dependencyCount}</strong>
-            <span data-chrome="section-label">links</span>
-          </div>
-          <div>
-            <strong>{averageProgress}%</strong>
-            <span data-chrome="section-label">done</span>
-          </div>
-        </section>
-
-        <section className="gantt-control-group gantt-filter-group">
-          <label htmlFor="task-search" data-chrome="section-label">
-            Find
-          </label>
-          <input
-            id="task-search"
-            value={query}
-            placeholder="Task, owner, phase"
-            onChange={event => setQuery(event.target.value)}
-          />
-          <div className="gantt-phase-filter-row">
-            <select
-              aria-label="Phase filter"
-              value={phaseFilter}
-              onChange={event => setPhaseFilter(event.target.value)}
-            >
-              <option value="all">All phases</option>
-              {phases.map(phase => (
-                <option key={phase} value={phase}>
-                  {phase}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="gantt-button-secondary gantt-phase-new"
-              title="Add a phase and filter to it"
-              onClick={createPhase}
-            >
-              New phase
-            </button>
-          </div>
-        </section>
-
-        {phases.length ? (
-          <section className="gantt-legend" aria-label="Phase colours">
-            {phases.slice(0, 8).map(phase => (
-              <span key={phase} {...phaseRefs(phase)}>
-                <i
-                  style={
-                    {
-                      '--task-color': phaseColor(phase),
-                      '--task-edge': phaseColor(phase, 'edge'),
-                    } as TimelineStyle
-                  }
-                />
-                {phase}
-              </span>
-            ))}
-          </section>
-        ) : null}
-
-        <details className="gantt-control-group gantt-selected-details" {...(compact ? { open: true } : undefined)}>
-          <summary>
-            <span className="gantt-selected-kicker">Selected</span>
-            {selectedTask ? <strong>{selectedTask.name}</strong> : null}
-            <span className="gantt-selected-chevron" aria-hidden="true" />
-          </summary>
-          {selectedTask ? (
+  // The selected task's fields: in the compact sidebar, or in Plan → Task.
+  // Only one of the two is ever mounted.
+  const selectedFields = selectedTask ? (
             <div className="gantt-selected" {...taskRefs(selectedTask)}>
               <label>
                 Name
@@ -2083,18 +2259,509 @@ export function GanttWorkspace({
               })()}
               <button
                 type="button"
-                className="gantt-button-danger gantt-inspector-delete"
+                className={`gantt-inspector-delete ${
+                  compact ? 'gantt-button-danger' : 'gantt-rail-button is-danger'
+                }`}
                 title="Delete this task and its links (Delete)"
                 onClick={() => deleteTask(selectedTask.id)}
               >
                 Delete task
               </button>
             </div>
-          ) : (
+  ) : null
+
+  const phaseLegend = phases.length ? (
+    <section className="gantt-legend" aria-label="Phase colours">
+      {phases.slice(0, 8).map(phase => (
+        <span key={phase} {...phaseRefs(phase)}>
+          <i
+            style={
+              {
+                '--task-color': phaseColor(phase),
+                '--task-edge': phaseColor(phase, 'edge'),
+              } as TimelineStyle
+            }
+          />
+          {phase}
+        </span>
+      ))}
+    </section>
+  ) : null
+
+  const health = scheduleHealth(document.tasks, criticalPath, todayDate())
+  const finishDelta: number | null =
+    baselineComparison?.projectFinishDeltaDays ?? null
+
+  const railSections: GanttStudioSections = {
+    plan: [
+      {
+        id: 'task',
+        label: 'Task',
+        content: selectedFields ?? (
+          <p className="gantt-rail-empty">
+            Select a task on the timeline to edit its dates, owner, progress,
+            links and milestone flag. Press N or + Task to add one.
+          </p>
+        ),
+      },
+      {
+        id: 'phases',
+        label: 'Find & phases',
+        content: (
+          <>
+            <label className="gantt-rail-field">
+              Find
+              <input
+                id="task-search"
+                type="search"
+                value={query}
+                placeholder="Task, owner, phase"
+                onChange={event => setQuery(event.target.value)}
+              />
+            </label>
+            <div className="gantt-rail-group">
+              <span className="gantt-rail-heading">Phase</span>
+              <div className="gantt-rail-row">
+                <ToolbarMenu
+                  className="gantt-phase-menu"
+                  label={phaseFilter === 'all' ? 'All phases' : phaseFilter}
+                  ariaLabel={`Phase filter: ${
+                    phaseFilter === 'all' ? 'All phases' : phaseFilter
+                  }`}
+                  title="Show one phase, or all of them"
+                  entries={[
+                    {
+                      kind: 'radio',
+                      id: 'phase-all',
+                      label: 'All phases',
+                      checked: phaseFilter === 'all',
+                      onSelect: () => setPhaseFilter('all'),
+                    },
+                    ...phases.map(
+                      (phase): ToolbarMenuEntry => ({
+                        kind: 'radio',
+                        id: `phase-${phase}`,
+                        label: phase,
+                        checked: phaseFilter === phase,
+                        onSelect: () => setPhaseFilter(phase),
+                      }),
+                    ),
+                  ]}
+                />
+                <button
+                  type="button"
+                  className="gantt-rail-button"
+                  title="Add a phase and filter to it"
+                  onClick={createPhase}
+                >
+                  New phase
+                </button>
+              </div>
+            </div>
+            {phaseLegend}
+            {hiddenTaskCount > 0 ? (
+              <p className="gantt-rail-hint">
+                {`${filteredTasks.length} of ${document.tasks.length} tasks shown.`}
+              </p>
+            ) : null}
+          </>
+        ),
+      },
+      {
+        id: 'baseline',
+        label: 'Baseline',
+        content: (
+          <>
+            <p className="gantt-rail-hint">
+              Save the plan as a named baseline, then compare the live plan
+              against it: ghost bars show where each task was meant to be.
+            </p>
+            <div className="gantt-rail-row">{baselineControl}</div>
+            {activeBaseline && baselineComparison ? (
+              <dl className="gantt-rail-facts">
+                <div>
+                  <dt>Comparing against</dt>
+                  <dd>{activeBaseline.name}</dd>
+                </div>
+                <div>
+                  <dt>Slipped</dt>
+                  <dd data-tone={baselineComparison.slippedCount ? 'problem' : undefined}>
+                    {baselineComparison.slippedCount}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Ahead</dt>
+                  <dd>{baselineComparison.aheadCount}</dd>
+                </div>
+              </dl>
+            ) : null}
+          </>
+        ),
+      },
+    ],
+    display: [
+      {
+        id: 'scale',
+        label: 'Time scale',
+        content: (
+          <>
+            <div className="gantt-rail-group">
+              <span className="gantt-rail-heading">Scale</span>
+              <div className="gantt-rail-segmented" role="group" aria-label="Scale">
+                {GANTT_VIEW_MODES.map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-display-scale={mode}
+                    aria-pressed={document.viewMode === mode}
+                    title={`Show the timeline by ${mode.toLowerCase()}`}
+                    onClick={() => {
+                      if (documentRef.current.viewMode !== mode) {
+                        updateDocument({ viewMode: mode })
+                      }
+                    }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="gantt-rail-group">
+              <span className="gantt-rail-heading">Zoom</span>
+              <div className="gantt-rail-segmented" role="group" aria-label="Zoom">
+                {ZOOM_OPTIONS.map(option => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-display-zoom={option.value}
+                    aria-pressed={zoom === option.value}
+                    title={`${option.label} zoom`}
+                    onClick={() => {
+                      setZoom(option.value)
+                      setGestureZoom(1)
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="gantt-rail-group">
+              <span className="gantt-rail-heading">Rows</span>
+              <div className="gantt-rail-segmented" role="group" aria-label="Rows">
+                <button
+                  type="button"
+                  data-display-rows="compact"
+                  aria-pressed={density === 'compact'}
+                  title="Compact rows"
+                  onClick={() => setDensity('compact')}
+                >
+                  Compact
+                </button>
+                <button
+                  type="button"
+                  data-display-rows="comfortable"
+                  aria-pressed={density === 'comfortable'}
+                  title="Roomy rows"
+                  onClick={() => setDensity('comfortable')}
+                >
+                  Roomy
+                </button>
+              </div>
+            </div>
+          </>
+        ),
+      },
+      {
+        id: 'overlays',
+        label: 'Critical path & columns',
+        content: (
+          <div className="gantt-rail-group">
+            <label
+              className="gantt-rail-check"
+              title={
+                criticalPath.hasCycle
+                  ? 'Critical Path is paused until the dependency cycle is removed'
+                  : 'Highlight tasks with zero slack and the links between them'
+              }
+            >
+              <input
+                type="checkbox"
+                data-display-overlay="critical-path"
+                checked={showCriticalPath}
+                onChange={() => setShowCriticalPath(current => !current)}
+              />
+              Critical path
+              <small>
+                {criticalPath.hasCycle
+                  ? 'Cycle'
+                  : `${criticalPath.criticalTaskIds.length} tasks`}
+              </small>
+            </label>
+            <label className="gantt-rail-check">
+              <input
+                type="checkbox"
+                data-display-overlay="links"
+                checked={showDependencies}
+                onChange={() => setShowDependencies(current => !current)}
+              />
+              Links
+            </label>
+            <label className="gantt-rail-check">
+              <input
+                type="checkbox"
+                data-display-overlay="weekends"
+                checked={showWeekends}
+                onChange={() => setShowWeekends(current => !current)}
+              />
+              Weekends
+            </label>
+            <label className="gantt-rail-check">
+              <input
+                type="checkbox"
+                data-display-overlay="owners"
+                checked={showOwners}
+                onChange={() => setShowOwners(current => !current)}
+              />
+              Owners column
+            </label>
+          </div>
+        ),
+      },
+    ],
+    direct: [
+      {
+        id: 'health',
+        label: 'Schedule health',
+        badge: health.overdue.length + health.conflictCount || undefined,
+        content: (
+          <>
+            <div className="gantt-rail-stats" aria-label="Overview">
+              <div>
+                <strong>{health.taskCount}</strong>
+                <span>tasks</span>
+              </div>
+              <div>
+                <strong>{health.linkCount}</strong>
+                <span>links</span>
+              </div>
+              <div>
+                <strong>{health.averageProgress}%</strong>
+                <span>done</span>
+              </div>
+            </div>
+            <dl className="gantt-rail-facts">
+              <div>
+                <dt>Starts</dt>
+                <dd>{health.startDate ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Finishes</dt>
+                <dd>{health.finishDate ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>Critical path</dt>
+                <dd data-tone={health.hasCycle ? 'problem' : undefined}>
+                  {health.hasCycle
+                    ? 'Paused: links form a loop'
+                    : `${health.criticalCount} tasks · ${health.criticalDurationDays}d`}
+                </dd>
+              </div>
+              <div>
+                <dt>Overdue</dt>
+                <dd data-tone={health.overdue.length ? 'problem' : undefined}>
+                  {health.overdue.length}
+                </dd>
+              </div>
+              <div>
+                <dt>Date conflicts</dt>
+                <dd data-tone={health.conflictCount ? 'problem' : undefined}>
+                  {health.conflictCount}
+                </dd>
+              </div>
+              {health.danglingCount ? (
+                <div>
+                  <dt>Broken links</dt>
+                  <dd data-tone="problem">{health.danglingCount}</dd>
+                </div>
+              ) : null}
+              {finishDelta !== null && activeBaseline ? (
+                <div>
+                  <dt>Finish vs {activeBaseline.name}</dt>
+                  <dd data-tone={finishDelta > 0 ? 'problem' : undefined}>
+                    {finishDelta > 0
+                      ? `+${finishDelta}d`
+                      : finishDelta < 0
+                      ? `${finishDelta}d`
+                      : 'On baseline'}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+            {health.overdue.length ? (
+              <div className="gantt-rail-group">
+                <span className="gantt-rail-heading">Overdue</span>
+                <ul className="gantt-rail-list">
+                  {health.overdue.map(item => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        title={`Jump to ${item.name}`}
+                        onClick={() => jumpToTask(item.id)}
+                      >
+                        <span>{item.name}</span>
+                        <span>{item.end}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {health.upcomingMilestones.length ? (
+              <div className="gantt-rail-group">
+                <span className="gantt-rail-heading">Next milestones</span>
+                <ul className="gantt-rail-list">
+                  {health.upcomingMilestones.map(item => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        title={`Jump to ${item.name}`}
+                        onClick={() => jumpToTask(item.id)}
+                      >
+                        <span>{item.name}</span>
+                        <span>{item.end}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </>
+        ),
+      },
+      {
+        id: 'export',
+        label: 'Export',
+        content: (
+          <>
+            <div className="gantt-rail-exports">
+              {GANTT_EXPORT_FORMATS.map(item => (
+                <div key={item.format} className="gantt-rail-export">
+                  <div>
+                    <strong>{item.label}</strong>
+                    <span>{item.description}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="gantt-rail-button"
+                    data-export-format={item.format}
+                    title={`Export the timeline as ${item.label}`}
+                    disabled={exporting || document.tasks.length === 0}
+                    onClick={() => void runExport(item.format)}
+                  >
+                    Export
+                  </button>
+                </div>
+              ))}
+            </div>
+            <p className="gantt-rail-hint">
+              {ganttExportPath(documentPath, 'x')
+                ? 'Exports are kept inside this timeline, in its exports folder.'
+                : 'This timeline is not saved yet, so exports download as files.'}
+            </p>
+          </>
+        ),
+      },
+    ],
+  }
+
+  // The selection pill names what is selected: a task, or a link.
+  const selectedLink = (() => {
+    if (!selectedDependencyKey) return null
+    const parsed = parseDependencyEdgeKey(selectedDependencyKey)
+    if (!parsed) return null
+    const name = (id: string) =>
+      document.tasks.find(task => task.id === id)?.name ?? id
+    return `${name(parsed[0])} → ${name(parsed[1])}`
+  })()
+
+  return (
+    <main
+      className="gantt-shell"
+      data-app="gantt"
+      data-stage={compact ? undefined : 'studio'}
+      data-rail-open={!compact && railOpen && !clean ? '' : undefined}
+      {...(compact ? { 'data-compact': selectedTask || selectedDependencyKey ? 'with-selected' : 'plan' } : undefined)}
+    >
+      {compact ? (
+      <aside
+        className="gantt-sidebar"
+        data-chrome="sidebar"
+        aria-label="Timeline controls"
+      >
+        <section className="gantt-stats" aria-label="Overview">
+          <div>
+            <strong>{taskCount}</strong>
+            <span data-chrome="section-label">tasks</span>
+          </div>
+          <div>
+            <strong>{dependencyCount}</strong>
+            <span data-chrome="section-label">links</span>
+          </div>
+          <div>
+            <strong>{averageProgress}%</strong>
+            <span data-chrome="section-label">done</span>
+          </div>
+        </section>
+
+        <section className="gantt-control-group gantt-filter-group">
+          <label htmlFor="task-search" data-chrome="section-label">
+            Find
+          </label>
+          <input
+            id="task-search"
+            value={query}
+            placeholder="Task, owner, phase"
+            onChange={event => setQuery(event.target.value)}
+          />
+          <div className="gantt-phase-filter-row">
+            <select
+              aria-label="Phase filter"
+              value={phaseFilter}
+              onChange={event => setPhaseFilter(event.target.value)}
+            >
+              <option value="all">All phases</option>
+              {phases.map(phase => (
+                <option key={phase} value={phase}>
+                  {phase}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="gantt-button-secondary gantt-phase-new"
+              title="Add a phase and filter to it"
+              onClick={createPhase}
+            >
+              New phase
+            </button>
+          </div>
+        </section>
+
+        {phaseLegend}
+
+        <details className="gantt-control-group gantt-selected-details" open>
+          <summary>
+            <span className="gantt-selected-kicker">Selected</span>
+            {selectedTask ? <strong>{selectedTask.name}</strong> : null}
+            <span className="gantt-selected-chevron" aria-hidden="true" />
+          </summary>
+          {selectedFields ?? (
             <p className="gantt-muted">Select a task on the timeline.</p>
           )}
         </details>
       </aside>
+      ) : null}
 
       <section className="gantt-canvas" aria-label="Gantt timeline">
         <datalist id={phaseListId}>
@@ -2109,6 +2776,14 @@ export function GanttWorkspace({
         </datalist>
         <div className="gantt-chart-panel" {...documentRefs(documentPath, document.title)}>
           {toolbarHost ? createPortal(appBar, toolbarHost) : appBar}
+          {/* The stage: in the whole app the timeline is a board on the calm desk, with the pills floating over the
+              desk; held in a page it is a plain column. Always mounted, so the timeline keeps its place either way. */}
+          <div
+            className="gantt-stage"
+            data-desk={compact ? undefined : ''}
+            data-clean={clean ? '' : undefined}
+          >
+          <div className="gantt-board">
           {hasAnalysisRows ? (
           <div className="gantt-analysis-stack">
             {criticalPath.hasCycle && criticalPath.cycle ? (
@@ -2956,13 +3631,73 @@ export function GanttWorkspace({
                 <span>
                   {document.tasks.length
                     ? 'Clear the search or phase filter to see the plan.'
-                    : 'Press New task, double-click the chart, or ask the agent (⌘J).'}
+                    : compact
+                    ? 'Press New task, double-click the chart, or ask the agent (⌘J).'
+                    : 'Press + Task, double-click the chart, or ask the agent (⌘J).'}
                 </span>
               </div>
             ) : null}
           </div>
+          </div>
+          {showStageChrome && selectedTask ? (
+            <GanttSelectionPill
+              label={selectedTask.name}
+              onEdit={() => openRail('plan', 'task')}
+              onFocus={() => jumpToTask(selectedTask.id)}
+              onDelete={() => deleteTask(selectedTask.id)}
+              onClear={() => {
+                setSelectedTaskId(null)
+                setProgressTaskId(null)
+                setEditingTaskId(null)
+              }}
+            />
+          ) : showStageChrome && selectedLink ? (
+            <GanttSelectionPill
+              label={selectedLink}
+              deleteLabel="Delete link"
+              onDelete={deleteSelectedDependency}
+              onClear={() => setSelectedDependencyKey(null)}
+            />
+          ) : null}
+          {showStageChrome && notice ? (
+            <StageNote
+              tone={PROBLEM_NOTICE.test(notice) ? 'problem' : undefined}
+              onDismiss={() => setNotice(null)}
+            >
+              {notice}
+            </StageNote>
+          ) : null}
+          {showStageChrome ? (
+            <GanttStagePill
+              viewMode={document.viewMode}
+              onViewMode={mode => {
+                if (documentRef.current.viewMode !== mode) {
+                  updateDocument({ viewMode: mode })
+                }
+              }}
+              onToday={jumpToToday}
+              onFit={fitTimeline}
+              fitDisabled={document.tasks.length === 0}
+              onAddTask={() => addTask()}
+            />
+          ) : null}
+          {clean ? <CleanHint onExit={() => setClean(false)} /> : null}
+          </div>
         </div>
       </section>
+      {compact ? null : (
+        <GanttStudioRail
+          tab={railTab}
+          section={railSection[railTab]}
+          sections={railSections}
+          hidden={!railOpen || clean}
+          onTab={tab => setRailTab(tab)}
+          onSection={section =>
+            setRailSection(current => ({ ...current, [railTab]: section }))
+          }
+          onClose={() => setRailOpen(false)}
+        />
+      )}
     </main>
   )
 }
