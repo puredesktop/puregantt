@@ -3485,7 +3485,7 @@ export function GanttWorkspace({
                       <span
                         className="gantt-task-outside-title"
                         style={{
-                          left: left + barWidth + 10,
+                          left: left + barWidth + (varianceTag ? 52 : 10),
                           top: top + timeline.barHeight / 2,
                         }}
                         onClick={() => {

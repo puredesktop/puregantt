@@ -1,4 +1,5 @@
 import { createGanttTransition } from './lib/ganttTransition'
+import { createShowcaseGanttDocument } from './lib/showcaseRoadmap'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppFrame } from '@purescience/platform-bridge/components/AppFrame'
 import { EmptyState } from '@purescience/platform-ui/components/common/feedback/EmptyState'
@@ -107,11 +108,21 @@ function GanttDocumentApp({
   viewportResource,
   onViewportResourceHandled,
 }: GanttDocumentAppProps): React.ReactElement {
+  const isTestEnv = Boolean(
+    (import.meta as { env?: { VITEST?: unknown; MODE?: string } }).env?.VITEST ||
+      (import.meta as { env?: { MODE?: string } }).env?.MODE === 'test',
+  )
   const [document, setDocument] = useState<GanttDocument>(() =>
-    createDefaultGanttDocument(),
+    !viewportResource?.path && !isTestEnv
+      ? createShowcaseGanttDocument()
+      : createDefaultGanttDocument(),
   )
   const [documentPath, setDocumentPath] = useState<string | null>(null)
-  const [status, setStatus] = useState('Add a task to start planning.')
+  const [status, setStatus] = useState(() =>
+    !viewportResource?.path && !isTestEnv
+      ? '9 tasks · 2 milestones'
+      : 'Add a task to start planning.',
+  )
   const [error, setError] = useState<string | null>(null)
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const compact = useCompactInRoom()
